@@ -1,0 +1,9 @@
+hk_completion=${XDG_CACHE_HOME:-$HOME/.cache}/hk/completion.bash
+hk_source=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/src/hackathon
+if command -v hk >/dev/null; then
+  if [ ! -s "$hk_completion" ] || [ -n "$(find "$hk_source" -name '*.py' -newer "$hk_completion" -print -quit)" ]; then
+    mkdir -p "${hk_completion%/*}" && hk completion >"$hk_completion.tmp" 2>/dev/null && mv "$hk_completion.tmp" "$hk_completion"
+  fi
+  [ -s "$hk_completion" ] && . "$hk_completion"
+fi
+unset hk_completion hk_source

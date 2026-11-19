@@ -1,0 +1,46 @@
+description = "Three blocks and three colored pads."
+instructions = "Put each block on the pad of the same color."
+task = "sort"
+success = "every block rests inside the pad of its color"
+
+[[objects]]
+name = "red_pad"
+size = [0.07, 0.07, 0.002]
+rgba = [0.85, 0.15, 0.15, 0.5]
+pos = [0.18, 0.12]
+fixed = true
+collide = false
+
+[[objects]]
+name = "green_pad"
+size = [0.07, 0.07, 0.002]
+rgba = [0.15, 0.7, 0.25, 0.5]
+pos = [0.26, 0.0]
+fixed = true
+collide = false
+
+[[objects]]
+name = "blue_pad"
+size = [0.07, 0.07, 0.002]
+rgba = [0.15, 0.3, 0.85, 0.5]
+pos = [0.18, -0.12]
+fixed = true
+collide = false
+
+[[objects]]
+name = "red"
+size = [0.03, 0.03, 0.03]
+rgba = [0.85, 0.15, 0.15, 1.0]
+pos = [0.3, -0.1]
+
+[[objects]]
+name = "green"
+size = [0.03, 0.03, 0.03]
+rgba = [0.15, 0.7, 0.25, 1.0]
+pos = [0.32, 0.1]
+
+[[objects]]
+name = "blue"
+size = [0.03, 0.03, 0.03]
+rgba = [0.15, 0.3, 0.85, 1.0]
+pos = [0.22, 0.04]

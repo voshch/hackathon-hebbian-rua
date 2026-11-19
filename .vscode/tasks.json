@@ -1,0 +1,56 @@
+{
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "label": "hk up",
+      "type": "shell",
+      "command": "./hk up",
+      "problemMatcher": []
+    },
+    {
+      "label": "hk down",
+      "type": "shell",
+      "command": "./hk down",
+      "problemMatcher": []
+    },
+    {
+      "label": "hk restart",
+      "type": "shell",
+      "command": "./hk restart",
+      "problemMatcher": []
+    },
+    {
+      "label": "hk scenario",
+      "type": "shell",
+      "command": "./hk scenario ${input:scenario}",
+      "problemMatcher": []
+    },
+    {
+      "label": "hk status",
+      "type": "shell",
+      "command": "./hk status",
+      "problemMatcher": []
+    },
+    {
+      "label": "hk logs",
+      "type": "shell",
+      "command": "./hk logs -f",
+      "isBackground": true,
+      "problemMatcher": []
+    },
+    {
+      "label": "hk hello",
+      "type": "shell",
+      "command": "./hk hello",
+      "problemMatcher": []
+    }
+  ],
+  "inputs": [
+    {
+      "id": "scenario",
+      "type": "promptString",
+      "description": "scenario to switch to (hk scenario lists them)",
+      "default": "blocks"
+    }
+  ]
+}

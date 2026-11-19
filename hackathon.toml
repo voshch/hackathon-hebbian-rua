@@ -1,0 +1,15 @@
+scenario = "blocks"
+profile = "so101-sim"
+rerun = true
+record = false
+
+[ports]
+web = 9090
+grpc = 9876
+http = 8792
+media = 8781
+
+[real]
+profile = "auto"
+cameras = []
+simulate = false

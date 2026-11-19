@@ -1,0 +1,13 @@
+#!/bin/sh
+(
+  root=${BASH_SOURCE:-$0}
+  case "$root" in
+    hk | */hk) root=$(dirname "$root") ;;
+    *) root=. ;;
+  esac
+  if [ ! -x "$root/tooling/host.sh" ]; then
+    echo "hk: no tooling/host.sh in $root, run it from the repo root" >&2
+    exit 2
+  fi
+  exec "$root/tooling/host.sh" "$@"
+)

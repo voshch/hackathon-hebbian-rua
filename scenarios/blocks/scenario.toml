@@ -1,0 +1,29 @@
+description = "Four colored blocks on the table."
+instructions = """
+Watch a human arrange the blocks once, then rebuild the arrangement after the
+blocks are scrambled.
+"""
+
+[[objects]]
+name = "red"
+size = [0.03, 0.03, 0.03]
+rgba = [0.85, 0.15, 0.15, 1.0]
+pos = [0.22, 0.08]
+
+[[objects]]
+name = "green"
+size = [0.03, 0.03, 0.03]
+rgba = [0.15, 0.7, 0.25, 1.0]
+pos = [0.25, -0.02]
+
+[[objects]]
+name = "blue"
+size = [0.03, 0.03, 0.03]
+rgba = [0.15, 0.3, 0.85, 1.0]
+pos = [0.18, -0.1]
+
+[[objects]]
+name = "yellow"
+size = [0.03, 0.03, 0.03]
+rgba = [0.95, 0.8, 0.1, 1.0]
+pos = [0.3, 0.1]

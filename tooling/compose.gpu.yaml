@@ -1,0 +1,6 @@
+services:
+  dev:
+    devices:
+      - nvidia.com/gpu=all
+    environment:
+      NVIDIA_DRIVER_CAPABILITIES: all

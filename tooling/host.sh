@@ -1,0 +1,256 @@
+#!/bin/sh
+set -eu
+
+if [ -n "${HACKATHON_IN_CONTAINER:-}" ]; then
+  case "${1:-}" in
+    -c | code | compose)
+      echo "hk $1: already inside the container" >&2
+      exit 2
+      ;;
+  esac
+  exec hk "$@"
+fi
+
+cd "$(dirname "$0")/.."
+HOST_UID=$(id -u)
+HOST_GID=$(id -g)
+export HOST_UID HOST_GID
+
+NAME=${HACKATHON_CONTAINER:-hackathon}
+IMAGE=hackathon:latest
+HACKATHON_RUA_CONFIG=${HACKATHON_RUA_CONFIG:-$HOME/.config/rua}
+HACKATHON_LEROBOT=${HACKATHON_LEROBOT:-$HOME/.cache/huggingface/lerobot}
+export HACKATHON_RUA_CONFIG HACKATHON_LEROBOT
+REAL=0
+GPU=${HACKATHON_GPU:-auto}
+DEFAULT_URL="http://127.0.0.1:${HACKATHON_WEB_PORT:-9090}/?url=rerun+http://127.0.0.1:${HACKATHON_GRPC_PORT:-9876}/proxy"
+
+usage() {
+  cat <<'USAGE'
+usage: ./hk [verb] [args]
+
+  (none)        bash in the container, starting it if needed. Ctrl-D returns
+  -c <cmd>      run one command in the container
+  code          attach VS Code to the container
+  compose ...   docker or podman compose with this project's files
+  web           open the live view in your browser
+  <verb>        any other verb runs `hk <verb>` in the container. --web opens
+                the browser after it succeeds. ./hk up --help, ./hk down, ...
+                `hk --help` in the container lists them all
+USAGE
+}
+
+detect_engine() {
+  case "${HACKATHON_ENGINE:-auto}" in
+    docker | podman) echo "$HACKATHON_ENGINE" ;;
+    auto)
+      if command -v docker >/dev/null 2>&1 && ! docker --version 2>/dev/null | grep -qi podman; then
+        echo docker
+      elif command -v podman >/dev/null 2>&1; then
+        echo podman
+      else
+        echo "neither docker nor podman is installed" >&2
+        exit 1
+      fi
+      ;;
+    *)
+      echo "HACKATHON_ENGINE must be docker or podman, got $HACKATHON_ENGINE" >&2
+      exit 2
+      ;;
+  esac
+}
+
+
+nvidia_cdi_spec() {
+  for directory in /etc/cdi /var/run/cdi; do
+    if grep -qs 'nvidia.com/gpu' "$directory"/*.yaml "$directory"/*.json; then
+      return 0
+    fi
+  done
+  return 1
+}
+
+gpu_enabled() {
+  case "$GPU" in
+    1) return 0 ;;
+    0) return 1 ;;
+    auto) nvidia_cdi_spec ;;
+    *)
+      echo "HACKATHON_GPU must be auto, 1 or 0, got $GPU" >&2
+      exit 2
+      ;;
+  esac
+}
+
+compose() {
+  files="-f tooling/compose.yaml -f tooling/compose.$ENGINE.yaml"
+  if gpu_enabled; then
+    files="$files -f tooling/compose.gpu.yaml"
+  fi
+  if [ "$REAL" = 1 ]; then
+    files="$files -f tooling/compose.real.$ENGINE.yaml"
+  fi
+  if [ -f .env ]; then
+    files="$files --env-file .env"
+  fi
+  if [ "$ENGINE" = podman ] && command -v podman-compose >/dev/null 2>&1; then
+    podman-compose $files "$@"
+  else
+    "$ENGINE" compose $files "$@"
+  fi
+}
+
+has_devices() {
+  "$ENGINE" inspect -f '{{range .Mounts}}{{if eq .Destination "/dev"}}yes{{end}}{{end}}' "$NAME" 2>/dev/null | grep -q yes
+}
+
+is_running() {
+  [ "$("$ENGINE" inspect -f '{{.State.Running}}' "$NAME" 2>/dev/null || true)" = "true" ]
+}
+
+has_image() {
+  "$ENGINE" image inspect "$IMAGE" >/dev/null 2>&1
+}
+
+do_up() {
+  if ! has_image; then
+    compose build
+  fi
+  compose up -d
+  "$ENGINE" exec -u dev "$NAME" uv sync --locked
+}
+
+ensure_up() {
+  if ! is_running; then
+    do_up
+  elif [ "$("$ENGINE" inspect -f '{{.Image}}' "$NAME")" != "$("$ENGINE" image inspect -f '{{.Id}}' "$IMAGE" 2>/dev/null)" ]; then
+    echo "hk: $NAME runs an older image than $IMAGE. ./hk compose up -d recreates it (stops a running stack)" >&2
+  fi
+}
+
+open_url() {
+  if [ "$(uname)" = Darwin ] && command -v open >/dev/null 2>&1; then
+    open "$1"
+  elif command -v xdg-open >/dev/null 2>&1; then
+    xdg-open "$1" >/dev/null 2>&1 &
+  else
+    echo "no open or xdg-open here, browse to $1"
+  fi
+}
+
+container_url() {
+  if is_running && url=$("$ENGINE" exec -u dev -w /workspace "$NAME" uv run -q hk web 2>/dev/null); then
+    echo "$url"
+  else
+    echo "$DEFAULT_URL"
+  fi
+}
+
+stack_running() {
+  "$ENGINE" exec -u dev -w /workspace "$NAME" uv run -q hk status >/dev/null 2>&1
+}
+
+prepare_real() {
+  if [ "$(uname)" = Darwin ] && [ "$ENGINE" = docker ]; then
+    echo "Docker on macOS cannot pass USB devices into the container." >&2
+    echo "run natively instead: uv sync && uv run hk up --real" >&2
+    exit 1
+  fi
+  mkdir -p "$HACKATHON_RUA_CONFIG" "$HACKATHON_LEROBOT"
+  if is_running && has_devices; then
+    return
+  fi
+  if is_running && stack_running; then
+    echo "--real needs $NAME recreated with USB devices, but a stack runs in it. hk down first." >&2
+    exit 1
+  fi
+  echo "recreating $NAME with access to USB devices, $HACKATHON_RUA_CONFIG and $HACKATHON_LEROBOT"
+  do_up
+}
+
+tty_flags() {
+  if [ -t 0 ] && [ -t 1 ]; then
+    echo "-it"
+  else
+    echo "-i"
+  fi
+}
+
+verb=${1:-}
+
+case "$verb" in
+  help | -h | --help)
+    usage
+    exit 0
+    ;;
+  web)
+    ENGINE=$(detect_engine)
+    open_url "$(container_url)"
+    exit 0
+    ;;
+esac
+
+ENGINE=$(detect_engine)
+if is_running && has_devices; then
+  REAL=1
+fi
+
+case "$verb" in
+  compose)
+    shift
+    compose "$@"
+    ;;
+  "")
+    ensure_up
+    if [ -t 0 ] && [ -t 1 ]; then
+      exec "$ENGINE" exec -it -u dev -w /workspace "$NAME" bash
+    fi
+    exec "$ENGINE" exec -i -u dev -w /workspace "$NAME" bash -s
+    ;;
+  -c)
+    shift
+    if [ $# -eq 0 ]; then
+      echo "usage: ./hk -c '<command>' [args]" >&2
+      exit 2
+    fi
+    ensure_up
+    command=$1
+    shift
+    exec "$ENGINE" exec $(tty_flags) -u dev -w /workspace "$NAME" bash -c "$command" bash "$@"
+    ;;
+  code)
+    do_up
+    hex=$(printf '{"containerName":"/%s"}' "$NAME" | od -An -tx1 | tr -d ' \n')
+    uri="vscode-remote://attached-container+${hex}/workspace"
+    if command -v code >/dev/null 2>&1; then
+      code --folder-uri "$uri"
+    else
+      echo "code is not on PATH. in VS Code with the Dev Containers extension, run"
+      echo "'Dev Containers: Attach to Running Container...', pick $NAME, open /workspace."
+    fi
+    ;;
+  *)
+    web=0
+    for argument do
+      shift
+      case "$argument" in
+        --web) web=1 ;;
+        --real)
+          REAL=1
+          set -- "$@" "$argument"
+          ;;
+        *) set -- "$@" "$argument" ;;
+      esac
+    done
+    if [ "$REAL" = 1 ]; then
+      prepare_real
+    else
+      ensure_up
+    fi
+    if [ "$web" = 0 ]; then
+      exec "$ENGINE" exec $(tty_flags) -u dev -w /workspace "$NAME" uv run -q hk "$@"
+    fi
+    "$ENGINE" exec $(tty_flags) -u dev -w /workspace "$NAME" uv run -q hk "$@"
+    open_url "$(container_url)"
+    ;;
+esac
