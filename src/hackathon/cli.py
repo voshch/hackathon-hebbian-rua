@@ -39,6 +39,23 @@ class ScenarioType(click.ParamType):
             self.fail(str(error), param, ctx)
 
 
+class SolverType(click.ParamType):
+    """A policy package under hackathon/policy."""
+
+    name = "solver"
+
+    def convert(
+        self, value: Any, param: click.Parameter | None, ctx: click.Context | None
+    ) -> str:
+        from hackathon.solver import names
+
+        if value not in names():
+            self.fail(
+                f"no policy {value!r}, available: {', '.join(names())}", param, ctx
+            )
+        return value
+
+
 class PointType(click.ParamType):
     name = "x,y,z"
 
@@ -291,6 +308,37 @@ def list_scenarios() -> int:
     return 0
 
 
+def run_solve(name: str, args: list[str], task: str | None, model: str | None) -> int:
+    from hackathon import service, solver
+
+    require_station()
+    info = service.ready_info()
+    if info is None:
+        raise click.ClickException("the stack is still starting, see `hk logs -f`")
+    if not (os.environ.get("GEMINI_API_KEY") or os.environ.get("GOOGLE_API_KEY")):
+        raise click.ClickException("set GEMINI_API_KEY, for example in .env")
+    scenario = scenarios.load(str(info["scenario"])) if info["mode"] == "sim" else None
+    task = task or (str(scenario.meta.get("instructions", "")) if scenario else "")
+    if not task:
+        raise click.ClickException(
+            "give --task, the stack has no scenario instructions"
+        )
+    print(f"task: {task}", flush=True)
+    solver.run(name, info, scenario, task, model, args)
+    if scenario is None:
+        return 0
+    from hackathon.check import report
+
+    try:
+        done, lines = report()
+    except RuntimeError as error:
+        print(f"no check: {error}")
+        return 0
+    print("\n".join(lines))
+    print("solved" if done else "not solved")
+    return 0 if done else 1
+
+
 def require_station() -> None:
     from hackathon import service
 
@@ -410,6 +458,36 @@ def build_cli(settings: Settings, tokens: list[str]) -> click.Group:
         require_station()
         asyncio.run(hello(target, snapshots))
         return 0
+
+    @cli.command(
+        short_help="run a policy from hackathon/policy on the running stack",
+        help="Run the Solver of hackathon/policy/NAME with the lease held, the arm "
+        "enabled and a metered Gemini client. ARGS go to the solver untouched. TASK "
+        "defaults to the scenario's instructions. Prints Gemini calls, tokens and cost "
+        "at the end, also after Ctrl-C, then the ground-truth check on the simulator.",
+        context_settings={"ignore_unknown_options": True},
+    )
+    @click.argument("name", type=SolverType())
+    @click.argument("args", nargs=-1, type=click.UNPROCESSED)
+    @click.option("--task", help="task text, default the scenario's instructions")
+    @click.option("--model", help="Gemini model, default the solver's own")
+    def solve(
+        name: str, args: tuple[str, ...], task: str | None, model: str | None
+    ) -> int:
+        return run_solve(name, list(args), task, model)
+
+    @cli.command(
+        short_help="check a sorting scenario against simulator ground truth",
+        help="Report each block's offset from the pad named <block>_pad and whether it "
+        "rests inside. Exit code 0 when every block is in place, 1 otherwise.",
+    )
+    def check() -> int:
+        from hackathon.check import report
+
+        done, lines = report()
+        print("\n".join(lines))
+        print("solved" if done else "not solved")
+        return 0 if done else 1
 
     @cli.command(
         short_help="save every camera's current frame as JPEG",

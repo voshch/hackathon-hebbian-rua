@@ -4,7 +4,8 @@ import shlex
 
 import click
 
-from hackathon.cli import ScenarioType
+from hackathon import policy
+from hackathon.cli import ScenarioType, SolverType
 from hackathon.scenario import scenarios_root
 
 TEMPLATE = """\
@@ -14,6 +15,17 @@ _hk_scenarios() {
     [ -e "$file" ] || continue
     file=${file%/scenario.toml}
     printf '%s\\n' "${file##*/}"
+  done
+}
+
+_hk_solvers() {
+  local file
+  for file in POLICY_ROOT/*/__init__.py; do
+    [ -e "$file" ] || continue
+    file=${file%/__init__.py}
+    file=${file##*/}
+    case "$file" in _*) continue ;; esac
+    printf '%s\\n' "$file"
   done
 }
 
@@ -41,6 +53,8 @@ FLAGS
     *)
       if [ "$positional" = scenario ] && [ "$COMP_CWORD" -eq 2 ]; then
         words=$(_hk_scenarios)
+      elif [ "$positional" = solver ] && [ "$COMP_CWORD" -eq 2 ]; then
+        words=$(_hk_solvers)
       elif [ -z "$positional" ] && [ -z "$cur" ]; then
         words=$flags
       fi
@@ -68,10 +82,13 @@ def bash(group: click.Group) -> str:
         flags = ["--help"]
         positional = ""
         for param in command.params:
-            if isinstance(param, click.Argument):
-                positional = (
-                    "scenario" if isinstance(param.type, ScenarioType) else "other"
-                )
+            if isinstance(param, click.Argument) and not positional:
+                if isinstance(param.type, ScenarioType):
+                    positional = "scenario"
+                elif isinstance(param.type, SolverType):
+                    positional = "solver"
+                else:
+                    positional = "other"
             elif isinstance(param, click.Option):
                 names = _long(param.opts + param.secondary_opts)
                 flags.extend(names)
@@ -85,6 +102,7 @@ def bash(group: click.Group) -> str:
     )
     return (
         TEMPLATE.replace("SCENARIOS_ROOT", shlex.quote(str(scenarios_root())))
+        .replace("POLICY_ROOT", shlex.quote(policy.__path__[0]))
         .replace("VERBS", " ".join(verbs))
         .replace("VALUE_OPTIONS", value_case)
         .replace("FLAGS", "\n".join(cases))
