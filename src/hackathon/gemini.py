@@ -4,7 +4,7 @@ from google import genai
 from google.genai import types
 from pydantic import BaseModel
 
-TIMEOUT_MILLISECONDS = 45_000
+TIMEOUT_MILLISECONDS = 120_000
 ATTEMPTS = 3
 PRICES_PER_MILLION = {"gemini-4-carbon": (2.0, 10.0)}
 
