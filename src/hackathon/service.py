@@ -46,6 +46,10 @@ def log_file() -> Path:
     return run_directory() / "stack.log"
 
 
+def objects_file() -> Path:
+    return run_directory() / "objects.json"
+
+
 def _command_line(pid: int) -> str:
     result = subprocess.run(
         ["ps", "-o", "command=", "-p", str(pid)],

@@ -12,6 +12,7 @@ import numpy as np
 
 from hackathon.scenario import Scenario
 from hackathon.scenario import load as load_scenario
+from hackathon.service import objects_file
 from hackathon.sim.plant import PlantConnection, PlantDisconnected, SimState, SimStep
 from hackathon.sim.render import RenderWorker
 from hackathon.sim.rerun_scene import RerunConfig, RerunScene
@@ -28,6 +29,21 @@ log = logging.getLogger(__name__)
 ARM = "follower"
 CAMERA_SOCKET = "scene.camera.sock"
 RENDER_SIZE = (640, 480)
+
+
+OBJECTS_PERIOD_SECONDS = 0.5
+
+
+def write_objects(simulator: "Simulator", path: Path) -> None:
+    """Ground truth for checks: each scenario object's position in meters."""
+    positions = {
+        item.name: [float(value) for value in simulator.data.body(item.name).xpos]
+        for item in simulator.scenario.objects
+    }
+    record = {"scenario": simulator.scenario.name, "time": simulator.data.time}
+    temporary = path.with_suffix(".tmp")
+    temporary.write_text(json.dumps({**record, "objects": positions}))
+    temporary.replace(path)
 
 
 class Simulator:
@@ -178,12 +194,17 @@ def serve(
                 print(f"Web on {rerun.web_url}", flush=True)
                 if rerun.record_path is not None:
                     print(f"Recording to {rerun.record_path}", flush=True)
+            write_objects(simulator, objects_file())
+            objects_written = simulator.data.time
             if on_ready is not None:
                 on_ready()
             while True:
                 plant.send_state(simulator.advance(plant.read_step()))
                 if scene is not None:
                     scene.log_state(simulator.data)
+                if simulator.data.time - objects_written >= OBJECTS_PERIOD_SECONDS:
+                    objects_written = simulator.data.time
+                    write_objects(simulator, objects_file())
     except PlantDisconnected:
         log.info("station disconnected")
     finally:

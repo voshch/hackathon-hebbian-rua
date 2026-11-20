@@ -412,6 +412,19 @@ def build_cli(settings: Settings, tokens: list[str]) -> click.Group:
         return 0
 
     @cli.command(
+        short_help="check a sorting scenario against simulator ground truth",
+        help="Report each block's offset from the pad named <block>_pad and whether it "
+        "rests inside. Exit code 0 when every block is in place, 1 otherwise.",
+    )
+    def check() -> int:
+        from hackathon.check import report
+
+        done, lines = report()
+        print("\n".join(lines))
+        print("solved" if done else "not solved")
+        return 0 if done else 1
+
+    @cli.command(
         short_help="save every camera's current frame as JPEG",
         help="Save each available camera's frame as <name>.jpg.",
     )
