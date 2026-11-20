@@ -21,14 +21,12 @@ class Gemini:
             )
         ).aio
 
-    async def ask[T: BaseModel](self, contents: list[object], schema: type[T]) -> T:
-        """One answer parsed into schema."""
+    async def generate(
+        self, contents: object, config: types.GenerateContentConfig | None = None
+    ) -> types.GenerateContentResponse:
+        """One raw response, counted, for loops such as RUA's GeminiRobotTools."""
         response = await self._client.models.generate_content(
-            model=self.model,
-            contents=contents,
-            config=types.GenerateContentConfig(
-                response_mime_type="application/json", response_schema=schema
-            ),
+            model=self.model, contents=contents, config=config
         )
         self.calls += 1
         usage = response.usage_metadata
@@ -36,6 +34,16 @@ class Gemini:
             self.tokens["input"] += usage.prompt_token_count or 0
             self.tokens["output"] += usage.candidates_token_count or 0
             self.tokens["thinking"] += usage.thoughts_token_count or 0
+        return response
+
+    async def ask[T: BaseModel](self, contents: list[object], schema: type[T]) -> T:
+        """One answer parsed into schema."""
+        response = await self.generate(
+            contents,
+            types.GenerateContentConfig(
+                response_mime_type="application/json", response_schema=schema
+            ),
+        )
         if not isinstance(response.parsed, schema):
             raise RuntimeError(f"Gemini returned no {schema.__name__}: {response.text}")
         return response.parsed
