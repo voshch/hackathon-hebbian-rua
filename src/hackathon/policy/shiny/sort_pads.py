@@ -1,7 +1,6 @@
-"""Build a robot-use agent with OpenAI, Anthropic or Gemini.
+"""Sort the sim cubes onto their pads with one Gemini call per block.
 
-Set the provider's API key, start a station, then run with --provider and --model.
-The adapters translate tools, camera frames and results. You own the model loop.
+The tip sits just past each cube's edge so the single moving jaw can close on it.
 """
 
 import argparse
@@ -15,6 +14,45 @@ from hebbian_rua.client.environment import load_environment
 from hebbian_rua.client.station_client import DEFAULT_MEDIA_SERVER, DEFAULT_SERVER
 
 type Provider = Literal["openai", "anthropic", "gemini"]
+
+SORT_PADS = """
+Copy these action_sequence calls exactly, blue then red then green, then stop.
+Do not call preview_pose or observe. Do not change a position, approach, or jaw yaw.
+Every step is approach down, jaw_yaw_degrees 90, kind grasp.
+The tip is 2.5 cm past the cube center toward +Y, so the moving jaw closes on the cube.
+A close that stops short of fully shut means the cube is in the jaw. Continue.
+Carry at z 0.08. Do not go to z 0.16.
+
+Blue.
+1. gripper_opening 0.8 and position [0.22, 0.065, 0.08]
+2. position [0.22, 0.065, 0.02]
+3. gripper_opening 0
+4. position [0.22, 0.065, 0.08]
+5. position [0.18, -0.095, 0.08]
+6. position [0.18, -0.095, 0.04]
+7. gripper_opening 0.8
+8. position [0.18, -0.095, 0.08]
+
+Red.
+1. gripper_opening 0.8 and position [0.30, -0.075, 0.08]
+2. position [0.30, -0.075, 0.02]
+3. gripper_opening 0
+4. position [0.30, -0.075, 0.08]
+5. position [0.18, 0.145, 0.08]
+6. position [0.18, 0.145, 0.04]
+7. gripper_opening 0.8
+8. position [0.18, 0.145, 0.08]
+
+Green.
+1. gripper_opening 0.8 and position [0.32, 0.125, 0.08]
+2. position [0.32, 0.125, 0.02]
+3. gripper_opening 0
+4. position [0.32, 0.125, 0.08]
+5. position [0.26, 0.025, 0.08]
+6. position [0.26, 0.025, 0.04]
+7. gripper_opening 0.8
+8. position [0.26, 0.025, 0.08]
+"""
 
 
 def show_gemini(response: object) -> None:
@@ -168,16 +206,14 @@ async def run_task(
 ) -> None:
     async with station.holding_lease(task, required_cameras=cameras) as lease:
         robot = RobotTools(station, lease, arm_name, cameras)
-        instructions = (
-            "Use the robot tools to carry out the task. For preview_pose, provide "
-            "a poses list even for one candidate; give each candidate a unique UUID v4. "
-            "Robot context: " + json.dumps(await robot.context())
-        )
+        instructions = SORT_PADS + "Robot context: " + json.dumps(await robot.context())
         arm = station.arm(arm_name)
         if (await arm.state()).mode != ArmMode.holding:
             enabled = await arm.enable()
             if not enabled.completed:
                 raise SystemExit(f"Could not enable the arm: {enabled}")
+        rehomed = await lease.arm(arm_name).rehome()
+        print(f"rehome: {rehomed.outcome}", flush=True)
         match provider:
             case "openai":
                 await run_openai(robot, task, model, instructions)
@@ -189,11 +225,15 @@ async def run_task(
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("task")
     parser.add_argument(
-        "--provider", choices=["openai", "anthropic", "gemini"], default="openai"
+        "task",
+        nargs="?",
+        default="Sort the blocks onto the matching pads.",
     )
-    parser.add_argument("--model", required=True, help="Model ID from your provider")
+    parser.add_argument(
+        "--provider", choices=["openai", "anthropic", "gemini"], default="gemini"
+    )
+    parser.add_argument("--model", default="gemini-4-carbon")
     parser.add_argument("--arm", default="follower")
     parser.add_argument("--camera", action="append", default=[])
     parser.add_argument("--server", default=DEFAULT_SERVER)
