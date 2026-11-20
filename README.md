@@ -32,6 +32,12 @@ scenario names, `hk --help` lists the verbs, and Run Task offers the same
 commands. Without VS Code, `./hk` opens a shell in the container, and
 `./hk <verb>` runs any verb from the host.
 
+## Updating
+
+```sh
+./hk update
+```
+
 ## Setup
 
 Needs [uv](https://docs.astral.sh/uv/) on Linux x86-64 (glibc 2.39+) or macOS 14+
@@ -62,6 +68,7 @@ host, these are its own:
 ./hk -c '<command>'     # one command in the container
 ./hk code               # attach VS Code (needs the Dev Containers extension)
 ./hk compose <args>     # compose with this project's files: up -d, down, build, ps, logs
+./hk update             # pull, rebuild the container if needed, sync the venv, restart
 ./hk web                # open the live view in your browser
 ```
 

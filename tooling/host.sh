@@ -1,11 +1,47 @@
 #!/bin/sh
 set -eu
 
+pull_then_reexec() {
+  if [ "$#" -gt 1 ]; then
+    echo "usage: ./hk update (no arguments): git pull --ff-only, rebuild the container if its setup changed, sync the venv to uv.lock, restart the stack if it runs" >&2
+    exit 2
+  fi
+  if [ -n "${HK_UPDATED_FROM:-}" ]; then
+    return
+  fi
+  before=$(git rev-parse HEAD)
+  if ! git pull --ff-only; then
+    echo "hk update: the pull did not fast-forward. merge or rebase onto the remote, then ./hk update again" >&2
+    exit 1
+  fi
+  HK_UPDATED_FROM=$before exec tooling/host.sh update
+}
+
+changed_since() {
+  since=$1
+  shift
+  ! git diff --quiet "$since" HEAD -- "$@"
+}
+
 if [ -n "${HACKATHON_IN_CONTAINER:-}" ]; then
   case "${1:-}" in
     -c | code | compose)
       echo "hk $1: already inside the container" >&2
       exit 2
+      ;;
+    update)
+      cd "$(dirname "$0")/.."
+      pull_then_reexec "$@"
+      before=$HK_UPDATED_FROM
+      unset HK_UPDATED_FROM
+      if changed_since "$before" tooling/Dockerfile 'tooling/compose*.yaml'; then
+        echo "hk update: the container setup changed. on the host, ./hk compose build && ./hk compose up -d recreates it (stops a running stack)" >&2
+      fi
+      uv sync --locked --inexact
+      if hk status >/dev/null 2>&1; then
+        exec hk restart
+      fi
+      exit 0
       ;;
   esac
   exec hk "$@"
@@ -38,6 +74,8 @@ usage: ./hk [verb] [args]
   -c <cmd>      run one command in the container
   code          attach VS Code to the container
   compose ...   docker or podman compose with this project's files
+  update        git pull, rebuild the container if its setup changed, sync the
+                venv to uv.lock, restart the stack if it runs
   web           open the live view in your browser
   <verb>        any other verb runs `hk <verb>` in the container. --web opens
                 the browser after it succeeds. ./hk up --help, ./hk down, ...
@@ -155,6 +193,46 @@ stack_running() {
   "$ENGINE" exec -u dev -w /workspace "$NAME" uv run -q hk status >/dev/null 2>&1
 }
 
+in_container() {
+  "$ENGINE" exec $(tty_flags) -u dev -w /workspace "$NAME" "$@"
+}
+
+do_update() {
+  before=$1
+  rebuild=0
+  recreate=0
+  if ! has_image || changed_since "$before" tooling/Dockerfile; then
+    rebuild=1
+  fi
+  if changed_since "$before" tooling/Dockerfile 'tooling/compose*.yaml'; then
+    recreate=1
+  fi
+  restart=0
+  if is_running && in_container hk status >/dev/null 2>&1; then
+    restart=1
+  fi
+  arguments=
+  if [ "$recreate" = 1 ] && [ "$restart" = 1 ]; then
+    arguments=$(in_container python -c 'import shlex; from hackathon import service; print(shlex.join(service.saved_arguments()))')
+    in_container hk down
+  fi
+  if [ "$rebuild" = 1 ]; then
+    compose build
+  fi
+  if [ "$recreate" = 1 ] || ! is_running; then
+    compose up -d
+  fi
+  in_container uv sync --locked --inexact
+  if [ "$restart" = 0 ]; then
+    return
+  fi
+  if [ "$recreate" = 1 ]; then
+    in_container bash -c "hk up $arguments"
+  else
+    in_container hk restart
+  fi
+}
+
 prepare_real() {
   if [ "$(uname)" = Darwin ] && [ "$ENGINE" = docker ]; then
     echo "Docker on macOS cannot pass USB devices into the container." >&2
@@ -204,6 +282,12 @@ case "$verb" in
   compose)
     shift
     compose "$@"
+    ;;
+  update)
+    pull_then_reexec "$@"
+    before=$HK_UPDATED_FROM
+    unset HK_UPDATED_FROM
+    do_update "$before"
     ;;
   "")
     ensure_up
