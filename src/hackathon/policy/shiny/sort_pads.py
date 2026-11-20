@@ -1,4 +1,4 @@
-"""Sort the sim cubes onto their pads with one Gemini call per block.
+"""Sort the sim cubes onto their pads by looking at the top camera.
 
 The tip sits just past each cube's edge so the single moving jaw can close on it.
 """

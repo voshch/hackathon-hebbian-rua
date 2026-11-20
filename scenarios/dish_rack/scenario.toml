@@ -1,0 +1,133 @@
+description = "Tray, cutlery, tableware and cups in front of the arm, and one drying rack on its right."
+instructions = """
+The tray holds a deep plate, a shallow bowl, a lunchbox, a mug, a plastic cup, and the cutlery.
+The cutlery is a fork, a knife, a spoon, a teaspoon and chopsticks.
+The drying rack on the robot's right has plate slots and bowl compartments.
+Stand the deep plate upright in a plate slot.
+Set the shallow bowl in a bowl compartment.
+"""
+task = "rack"
+success = "the deep plate stands upright in a plate slot and the shallow bowl sits in a bowl compartment"
+mjcf = "dishes.xml"
+
+# Tray in front of the arm, big enough for the dishes and the cutlery.
+# One drying rack on the robot's right: tall plate slots at the back, bowl compartments at the front.
+
+[[objects]]
+name = "tray_floor"
+size = [0.32, 0.26, 0.006]
+rgba = [0.42, 0.48, 0.54, 1.0]
+pos = [0.34, 0.08, 0.003]
+fixed = true
+
+[[objects]]
+name = "tray_front"
+size = [0.008, 0.26, 0.024]
+rgba = [0.32, 0.38, 0.44, 1.0]
+pos = [0.184, 0.08]
+fixed = true
+
+[[objects]]
+name = "tray_back"
+size = [0.008, 0.26, 0.024]
+rgba = [0.32, 0.38, 0.44, 1.0]
+pos = [0.496, 0.08]
+fixed = true
+
+[[objects]]
+name = "tray_left"
+size = [0.32, 0.008, 0.024]
+rgba = [0.32, 0.38, 0.44, 1.0]
+pos = [0.34, 0.206]
+fixed = true
+
+[[objects]]
+name = "tray_right"
+size = [0.32, 0.008, 0.024]
+rgba = [0.32, 0.38, 0.44, 1.0]
+pos = [0.34, -0.046]
+fixed = true
+
+[[objects]]
+name = "rack_base"
+size = [0.15, 0.20, 0.008]
+rgba = [0.94, 0.95, 0.96, 1.0]
+pos = [0.225, -0.17]
+fixed = true
+
+[[objects]]
+name = "rack_rim_front"
+size = [0.006, 0.20, 0.028]
+rgba = [0.88, 0.90, 0.92, 1.0]
+pos = [0.153, -0.17]
+fixed = true
+
+[[objects]]
+name = "rack_rim_back"
+size = [0.006, 0.20, 0.028]
+rgba = [0.88, 0.90, 0.92, 1.0]
+pos = [0.297, -0.17]
+fixed = true
+
+[[objects]]
+name = "rack_rim_far"
+size = [0.15, 0.006, 0.028]
+rgba = [0.88, 0.90, 0.92, 1.0]
+pos = [0.225, -0.267]
+fixed = true
+
+[[objects]]
+name = "rack_rim_near"
+size = [0.15, 0.006, 0.028]
+rgba = [0.88, 0.90, 0.92, 1.0]
+pos = [0.225, -0.073]
+fixed = true
+
+[[objects]]
+name = "rack_tine_1"
+size = [0.125, 0.005, 0.07]
+rgba = [0.90, 0.92, 0.94, 1.0]
+pos = [0.225, -0.250]
+fixed = true
+
+[[objects]]
+name = "rack_tine_2"
+size = [0.125, 0.005, 0.07]
+rgba = [0.90, 0.92, 0.94, 1.0]
+pos = [0.225, -0.230]
+fixed = true
+
+[[objects]]
+name = "rack_tine_3"
+size = [0.125, 0.005, 0.07]
+rgba = [0.90, 0.92, 0.94, 1.0]
+pos = [0.225, -0.210]
+fixed = true
+
+[[objects]]
+name = "rack_tine_4"
+size = [0.125, 0.005, 0.07]
+rgba = [0.90, 0.92, 0.94, 1.0]
+pos = [0.225, -0.190]
+fixed = true
+
+[[objects]]
+name = "rack_tine_5"
+size = [0.125, 0.005, 0.07]
+rgba = [0.90, 0.92, 0.94, 1.0]
+pos = [0.225, -0.170]
+fixed = true
+
+[[objects]]
+name = "rack_split"
+size = [0.13, 0.005, 0.028]
+rgba = [0.88, 0.90, 0.92, 1.0]
+pos = [0.225, -0.152]
+fixed = true
+
+[[objects]]
+name = "rack_bowl_split"
+size = [0.005, 0.07, 0.028]
+rgba = [0.88, 0.90, 0.92, 1.0]
+pos = [0.225, -0.112]
+fixed = true
