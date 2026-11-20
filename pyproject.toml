@@ -9,6 +9,7 @@ dependencies = [
     "hebbian-rua[gemini]>=0.1.2",
     "mujoco>=3.3",
     "pillow>=13.0.0",
+    "prompt-toolkit>=3.0",
     "pydantic>=2.14.3",
     "python-dotenv>=1.2",
     "rerun-sdk>=0.43,<0.44",

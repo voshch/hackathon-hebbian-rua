@@ -4,12 +4,15 @@ One package per solution: `hackathon/policy/<name>/`. Run one on the running
 stack with
 
 ```sh
-hk solve [<name>] [--task TEXT] [--model MODEL] [ARGS...]
+hk solve [<name>] [-i] [--task TEXT] [--model MODEL] [ARGS...]
 ```
 
 `<name>` tab-completes from the packages here and defaults to `simple`, which
 passes the task to Gemini with RUA's robot tools. `--task` defaults to the
-scenario's `instructions`. Everything else goes to the solver untouched.
+scenario's `instructions`. `-i` holds the lease and reads one task per line
+until Ctrl-D, Enter alone runs `--task`, Ctrl-C stops the running one. The
+solver instance lives for the whole session. Everything else goes to the solver
+untouched.
 
 ## The Solver class
 

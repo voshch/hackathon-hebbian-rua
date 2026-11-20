@@ -308,7 +308,9 @@ def list_scenarios() -> int:
     return 0
 
 
-def run_solve(name: str, args: list[str], task: str | None, model: str | None) -> int:
+def run_solve(
+    name: str, args: list[str], task: str | None, model: str | None, interactive: bool
+) -> int:
     from hackathon import service, solver
 
     require_station()
@@ -319,6 +321,9 @@ def run_solve(name: str, args: list[str], task: str | None, model: str | None) -
         raise click.ClickException("set GEMINI_API_KEY, for example in .env")
     scenario = scenarios.load(str(info["scenario"])) if info["mode"] == "sim" else None
     task = task or (str(scenario.meta.get("instructions", "")) if scenario else "")
+    if interactive:
+        solver.run(name, info, scenario, task, model, args, interactive=True)
+        return 0
     if not task:
         raise click.ClickException(
             "give --task, the stack has no scenario instructions"
@@ -464,18 +469,29 @@ def build_cli(settings: Settings, tokens: list[str]) -> click.Group:
         help="Run the Solver of hackathon/policy/NAME (default simple, Gemini with "
         "RUA's robot tools) with the lease held, the arm enabled and a metered Gemini "
         "client. ARGS go to the solver untouched. TASK defaults to the scenario's "
-        "instructions. Prints Gemini calls, tokens and cost at the end, also after "
-        "Ctrl-C, then the ground-truth check on the simulator.",
+        "instructions. With --interactive, each line typed runs as a task, Enter alone "
+        "runs TASK. Prints Gemini calls, tokens and cost at the end, also after Ctrl-C, "
+        "then the ground-truth check on the simulator.",
         context_settings={"ignore_unknown_options": True},
     )
     @click.argument("name", type=SolverType(), required=False, default="simple")
     @click.argument("args", nargs=-1, type=click.UNPROCESSED)
     @click.option("--task", help="task text, default the scenario's instructions")
     @click.option("--model", help="Gemini model, default the solver's own")
+    @click.option(
+        "-i",
+        "--interactive",
+        is_flag=True,
+        help="read tasks from the terminal, one per line, until Ctrl-D",
+    )
     def solve(
-        name: str, args: tuple[str, ...], task: str | None, model: str | None
+        name: str,
+        args: tuple[str, ...],
+        task: str | None,
+        model: str | None,
+        interactive: bool,
     ) -> int:
-        return run_solve(name, list(args), task, model)
+        return run_solve(name, list(args), task, model, interactive)
 
     @cli.command(
         short_help="check a sorting scenario against simulator ground truth",
