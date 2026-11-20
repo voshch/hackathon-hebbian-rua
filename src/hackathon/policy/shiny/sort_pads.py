@@ -61,7 +61,9 @@ def show_gemini(response: object) -> None:
     content = candidates[0].content if candidates else None
     parts = list(getattr(content, "parts", None) or [])
     texts = [part.text for part in parts if getattr(part, "text", None)]
-    calls = [part.function_call for part in parts if getattr(part, "function_call", None)]
+    calls = [
+        part.function_call for part in parts if getattr(part, "function_call", None)
+    ]
     if texts:
         print("\n".join(texts), flush=True)
     for call in calls:
@@ -81,16 +83,17 @@ def show_results(results: list[object]) -> None:
             flags.append("interrupted")
         status = "error" if getattr(result, "is_error", False) else "ok"
         extra = f" ({', '.join(flags)})" if flags else ""
-        print(f"result [{status}]{extra}: {getattr(result, 'text', result)}", flush=True)
+        print(
+            f"result [{status}]{extra}: {getattr(result, 'text', result)}", flush=True
+        )
 
 
 async def run_openai(
     robot: RobotTools, task: str, model: str, instructions: str
 ) -> None:
+    from hebbian_rua.openai import OpenAIRobotTools
     from openai import AsyncOpenAI
     from openai.types.responses import ResponseInputItemParam
-
-    from hebbian_rua.openai import OpenAIRobotTools
 
     robot_tools = OpenAIRobotTools(robot)
     messages: list[ResponseInputItemParam] = [{"role": "user", "content": task}]
@@ -116,7 +119,6 @@ async def run_anthropic(
 ) -> None:
     from anthropic import AsyncAnthropic
     from anthropic.types import MessageParam
-
     from hebbian_rua.anthropic import AnthropicRobotTools
 
     robot_tools = AnthropicRobotTools(robot)
@@ -148,7 +150,6 @@ async def run_gemini(
 ) -> None:
     from google import genai
     from google.genai import types
-
     from hebbian_rua.gemini import GeminiRobotTools
 
     robot_tools = GeminiRobotTools(robot)
@@ -186,7 +187,9 @@ async def run_gemini(
                 if uncertain_outcomes >= 3:
                     print("Stopping after repeated uncertain outcomes.", flush=True)
                     break
-                print("Uncertain outcome. Gemini will see it and can retry.", flush=True)
+                print(
+                    "Uncertain outcome. Gemini will see it and can retry.", flush=True
+                )
                 continue
             uncertain_outcomes = 0
 

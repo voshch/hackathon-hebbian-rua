@@ -12,6 +12,11 @@ if [ -n "${HACKATHON_IN_CONTAINER:-}" ]; then
 fi
 
 cd "$(dirname "$0")/.."
+if command -v git >/dev/null 2>&1 && git rev-parse --git-dir >/dev/null 2>&1 \
+  && [ -z "$(git config --get core.hooksPath || true)" ]; then
+  git config core.hooksPath tooling/githooks
+  echo "hk: installed the pre-commit hook (tooling/githooks)" >&2
+fi
 HOST_UID=$(id -u)
 HOST_GID=$(id -g)
 export HOST_UID HOST_GID

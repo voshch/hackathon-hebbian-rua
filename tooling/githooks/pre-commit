@@ -1,0 +1,13 @@
+#!/bin/sh
+set -eu
+
+cd "$(git rev-parse --show-toplevel)"
+for script in hk tooling/host.sh; do sh -n "$script"; done
+checks='uv run --locked ruff check . && uv run --locked ruff format --check .'
+if command -v uv >/dev/null 2>&1; then
+  sh -c "$checks" && exit 0
+else
+  ./hk -c "$checks" && exit 0
+fi
+echo "pre-commit: lint failed as CI would. fix with: uv run ruff check --fix . && uv run ruff format ." >&2
+exit 1
