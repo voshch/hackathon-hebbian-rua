@@ -4,10 +4,11 @@ One package per solution: `hackathon/policy/<name>/`. Run one on the running
 stack with
 
 ```sh
-hk solve <name> [--task TEXT] [--model MODEL] [ARGS...]
+hk solve [<name>] [--task TEXT] [--model MODEL] [ARGS...]
 ```
 
-`<name>` tab-completes from the packages here. `--task` defaults to the
+`<name>` tab-completes from the packages here and defaults to `simple`, which
+passes the task to Gemini with RUA's robot tools. `--task` defaults to the
 scenario's `instructions`. Everything else goes to the solver untouched.
 
 ## The Solver class

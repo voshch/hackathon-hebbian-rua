@@ -461,13 +461,14 @@ def build_cli(settings: Settings, tokens: list[str]) -> click.Group:
 
     @cli.command(
         short_help="run a policy from hackathon/policy on the running stack",
-        help="Run the Solver of hackathon/policy/NAME with the lease held, the arm "
-        "enabled and a metered Gemini client. ARGS go to the solver untouched. TASK "
-        "defaults to the scenario's instructions. Prints Gemini calls, tokens and cost "
-        "at the end, also after Ctrl-C, then the ground-truth check on the simulator.",
+        help="Run the Solver of hackathon/policy/NAME (default simple, Gemini with "
+        "RUA's robot tools) with the lease held, the arm enabled and a metered Gemini "
+        "client. ARGS go to the solver untouched. TASK defaults to the scenario's "
+        "instructions. Prints Gemini calls, tokens and cost at the end, also after "
+        "Ctrl-C, then the ground-truth check on the simulator.",
         context_settings={"ignore_unknown_options": True},
     )
-    @click.argument("name", type=SolverType())
+    @click.argument("name", type=SolverType(), required=False, default="simple")
     @click.argument("args", nargs=-1, type=click.UNPROCESSED)
     @click.option("--task", help="task text, default the scenario's instructions")
     @click.option("--model", help="Gemini model, default the solver's own")

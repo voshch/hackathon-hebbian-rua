@@ -4,8 +4,11 @@ from google import genai
 from google.genai import types
 from pydantic import BaseModel
 
+from hackathon.spinner import activity
+
 TIMEOUT_MILLISECONDS = 120_000
 ATTEMPTS = 3
+RETRIED_STATUS_CODES = [408, 429, 500, 502, 503]
 PRICES_PER_MILLION = {"gemini-4-carbon": (2.0, 10.0)}
 
 
@@ -17,7 +20,9 @@ class Gemini:
         self._client = genai.Client(
             http_options=types.HttpOptions(
                 timeout=TIMEOUT_MILLISECONDS,
-                retry_options=types.HttpRetryOptions(attempts=ATTEMPTS),
+                retry_options=types.HttpRetryOptions(
+                    attempts=ATTEMPTS, http_status_codes=RETRIED_STATUS_CODES
+                ),
             )
         ).aio
 
@@ -25,9 +30,10 @@ class Gemini:
         self, contents: object, config: types.GenerateContentConfig | None = None
     ) -> types.GenerateContentResponse:
         """One raw response, counted, for loops such as RUA's GeminiRobotTools."""
-        response = await self._client.models.generate_content(
-            model=self.model, contents=contents, config=config
-        )
+        with activity(f"waiting for {self.model}"):
+            response = await self._client.models.generate_content(
+                model=self.model, contents=contents, config=config
+            )
         self.calls += 1
         usage = response.usage_metadata
         if usage is not None:
