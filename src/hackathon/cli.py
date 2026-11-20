@@ -39,19 +39,19 @@ class ScenarioType(click.ParamType):
             self.fail(str(error), param, ctx)
 
 
-class SolverType(click.ParamType):
-    """A policy package under hackathon/policy."""
+class AgentType(click.ParamType):
+    """An agent package under hackathon/agents."""
 
-    name = "solver"
+    name = "agent"
 
     def convert(
         self, value: Any, param: click.Parameter | None, ctx: click.Context | None
     ) -> str:
-        from hackathon.solver import names
+        from hackathon.agent import names
 
         if value not in names():
             self.fail(
-                f"no policy {value!r}, available: {', '.join(names())}", param, ctx
+                f"no agent {value!r}, available: {', '.join(names())}", param, ctx
             )
         return value
 
@@ -311,7 +311,7 @@ def list_scenarios() -> int:
 def run_solve(
     name: str, args: list[str], task: str | None, model: str | None, interactive: bool
 ) -> int:
-    from hackathon import service, solver
+    from hackathon import agent, service
 
     require_station()
     info = service.ready_info()
@@ -322,14 +322,14 @@ def run_solve(
     scenario = scenarios.load(str(info["scenario"])) if info["mode"] == "sim" else None
     task = task or (str(scenario.meta.get("instructions", "")) if scenario else "")
     if interactive:
-        solver.run(name, info, scenario, task, model, args, interactive=True)
+        agent.run(name, info, scenario, task, model, args, interactive=True)
         return 0
     if not task:
         raise click.ClickException(
             "give --task, the stack has no scenario instructions"
         )
     print(f"task: {task}", flush=True)
-    solver.run(name, info, scenario, task, model, args)
+    agent.run(name, info, scenario, task, model, args)
     if scenario is None:
         return 0
     from hackathon.check import report
@@ -465,19 +465,19 @@ def build_cli(settings: Settings, tokens: list[str]) -> click.Group:
         return 0
 
     @cli.command(
-        short_help="run a policy from hackathon/policy on the running stack",
-        help="Run the Solver of hackathon/policy/NAME (default simple, Gemini with "
+        short_help="run an agent from hackathon/agents on the running stack",
+        help="Run the Agent of hackathon/agents/NAME (default simple, Gemini with "
         "RUA's robot tools) with the lease held, the arm enabled and a metered Gemini "
-        "client. ARGS go to the solver untouched. TASK defaults to the scenario's "
+        "client. ARGS go to the agent untouched. TASK defaults to the scenario's "
         "instructions. With --interactive, each line typed runs as a task, Enter alone "
         "runs TASK. Prints Gemini calls, tokens and cost at the end, also after Ctrl-C, "
         "then the ground-truth check on the simulator.",
         context_settings={"ignore_unknown_options": True},
     )
-    @click.argument("name", type=SolverType(), required=False, default="simple")
+    @click.argument("name", type=AgentType(), required=False, default="simple")
     @click.argument("args", nargs=-1, type=click.UNPROCESSED)
     @click.option("--task", help="task text, default the scenario's instructions")
-    @click.option("--model", help="Gemini model, default the solver's own")
+    @click.option("--model", help="Gemini model, default the agent's own")
     @click.option(
         "-i",
         "--interactive",

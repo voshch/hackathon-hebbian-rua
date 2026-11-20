@@ -4,8 +4,8 @@ import shlex
 
 import click
 
-from hackathon import policy
-from hackathon.cli import ScenarioType, SolverType
+from hackathon import agents
+from hackathon.cli import AgentType, ScenarioType
 from hackathon.scenario import scenarios_root
 
 TEMPLATE = """\
@@ -18,9 +18,9 @@ _hk_scenarios() {
   done
 }
 
-_hk_solvers() {
+_hk_agents() {
   local file
-  for file in POLICY_ROOT/*/__init__.py; do
+  for file in AGENTS_ROOT/*/__init__.py; do
     [ -e "$file" ] || continue
     file=${file%/__init__.py}
     file=${file##*/}
@@ -53,8 +53,8 @@ FLAGS
     *)
       if [ "$positional" = scenario ] && [ "$COMP_CWORD" -eq 2 ]; then
         words=$(_hk_scenarios)
-      elif [ "$positional" = solver ] && [ "$COMP_CWORD" -eq 2 ]; then
-        words=$(_hk_solvers)
+      elif [ "$positional" = agent ] && [ "$COMP_CWORD" -eq 2 ]; then
+        words=$(_hk_agents)
       elif [ -z "$positional" ] && [ -z "$cur" ]; then
         words=$flags
       fi
@@ -85,8 +85,8 @@ def bash(group: click.Group) -> str:
             if isinstance(param, click.Argument) and not positional:
                 if isinstance(param.type, ScenarioType):
                     positional = "scenario"
-                elif isinstance(param.type, SolverType):
-                    positional = "solver"
+                elif isinstance(param.type, AgentType):
+                    positional = "agent"
                 else:
                     positional = "other"
             elif isinstance(param, click.Option):
@@ -102,7 +102,7 @@ def bash(group: click.Group) -> str:
     )
     return (
         TEMPLATE.replace("SCENARIOS_ROOT", shlex.quote(str(scenarios_root())))
-        .replace("POLICY_ROOT", shlex.quote(policy.__path__[0]))
+        .replace("AGENTS_ROOT", shlex.quote(agents.__path__[0]))
         .replace("VERBS", " ".join(verbs))
         .replace("VALUE_OPTIONS", value_case)
         .replace("FLAGS", "\n".join(cases))

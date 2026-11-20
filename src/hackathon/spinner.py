@@ -1,4 +1,4 @@
-"""A terminal spinner under the output of a running solver, naming what it waits on."""
+"""A terminal spinner under the output of a running agent, naming what it waits on."""
 
 import asyncio
 import logging

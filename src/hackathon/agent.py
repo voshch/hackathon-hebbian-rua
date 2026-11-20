@@ -1,4 +1,4 @@
-"""Harness for `hk solve`: each policy package exposes a Solver subclass as SOLVER."""
+"""Harness for `hk solve`: each agent package exposes an Agent subclass as AGENT."""
 
 import asyncio
 import importlib
@@ -22,7 +22,7 @@ from hebbian_rua.client.contract.station_api import ArmMode
 from hebbian_rua.client.station_client import Lease
 from hebbian_rua.client.station_types import LeaseHeldElsewhere
 
-from hackathon import policy
+from hackathon import agents
 from hackathon.gemini import Gemini
 from hackathon.rehearse import ARM
 from hackathon.scenario import Scenario
@@ -42,8 +42,8 @@ class Context:
     args: list[str]
 
 
-class Solver(ABC):
-    """A policy run by `hk solve <name>`, with the lease held and the arm enabled."""
+class Agent(ABC):
+    """An agent run by `hk solve <name>`, with the lease held and the arm enabled."""
 
     model = DEFAULT_MODEL
     cameras: tuple[str, ...] = ()
@@ -57,25 +57,25 @@ class Solver(ABC):
 
 
 def names() -> list[str]:
-    """Policy packages under hackathon/policy, found without importing them."""
+    """Agent packages under hackathon/agents, found without importing them."""
     return sorted(
         info.name
-        for info in pkgutil.iter_modules(policy.__path__)
+        for info in pkgutil.iter_modules(agents.__path__)
         if not info.name.startswith("_")
     )
 
 
-def load(name: str) -> type[Solver]:
+def load(name: str) -> type[Agent]:
     if name not in names():
-        raise ValueError(f"no policy {name!r}, available: {', '.join(names())}")
-    module = importlib.import_module(f"{policy.__name__}.{name}")
-    solver = vars(module).get("SOLVER")
-    if not (isinstance(solver, type) and issubclass(solver, Solver)):
+        raise ValueError(f"no agent {name!r}, available: {', '.join(names())}")
+    module = importlib.import_module(f"{agents.__name__}.{name}")
+    agent = vars(module).get("AGENT")
+    if not (isinstance(agent, type) and issubclass(agent, Agent)):
         raise ValueError(
-            f"policy {name} has no SOLVER, set SOLVER = <its Solver subclass> in "
-            f"hackathon/policy/{name}/__init__.py"
+            f"agent {name} has no AGENT, set AGENT = <its Agent subclass> in "
+            f"hackathon/agents/{name}/__init__.py"
         )
-    return solver
+    return agent
 
 
 def summary(gemini: Gemini, seconds: float) -> str:
@@ -150,7 +150,7 @@ class Prompt:
         from prompt_toolkit.formatted_text import FormattedText
         from prompt_toolkit.history import FileHistory
 
-        path = data_directory() / "policy" / "history"
+        path = data_directory() / "agents" / "history"
         path.parent.mkdir(parents=True, exist_ok=True)
         self._session: PromptSession[str] = PromptSession(history=FileHistory(path))
         self._placeholder = FormattedText([("ansibrightblack", default)])
@@ -185,7 +185,7 @@ class Piped:
 
 
 async def _converse(
-    instance: Solver, lease: Lease, default: str, simulated: bool
+    instance: Agent, lease: Lease, default: str, simulated: bool
 ) -> None:
     """Run each line from stdin as a task until Ctrl-D, or Ctrl-C at the prompt."""
     hint = f"Enter alone runs: {default}\n" if default else ""
@@ -236,7 +236,7 @@ async def _converse(
 
 
 async def _run(
-    solver: type[Solver],
+    agent: type[Agent],
     name: str,
     info: dict[str, object],
     scenario: Scenario | None,
@@ -245,9 +245,9 @@ async def _run(
     args: list[str],
     interactive: bool,
 ) -> None:
-    gemini = Gemini(model or solver.model)
+    gemini = Gemini(model or agent.model)
     record = (
-        data_directory() / "policy" / name / datetime.now().strftime("%Y%m%d-%H%M%S")
+        data_directory() / "agents" / name / datetime.now().strftime("%Y%m%d-%H%M%S")
     )
     record.mkdir(parents=True, exist_ok=True)
     started = time.monotonic()
@@ -261,7 +261,7 @@ async def _run(
                 station.holding_lease(
                     f"hk solve {name}",
                     take=held is not None and held.expires_in_seconds <= 0,
-                    required_cameras=list(solver.cameras),
+                    required_cameras=list(agent.cameras),
                 )
             )
         except LeaseHeldElsewhere as error:
@@ -272,7 +272,7 @@ async def _run(
                 enabled = await arm.enable()
                 if not enabled.completed:
                     raise RuntimeError(f"could not enable the arm: {enabled.detail}")
-            instance = solver(Context(station, lease, scenario, gemini, record, args))
+            instance = agent(Context(station, lease, scenario, gemini, record, args))
             if interactive:
                 await _converse(instance, lease, task, scenario is not None)
             else:
@@ -303,12 +303,12 @@ def run(
     args: list[str],
     interactive: bool = False,
 ) -> None:
-    """Run one policy to its end, or each stdin line when interactive. SIGTERM stops it like Ctrl-C."""
-    solver = load(name)
+    """Run one agent to its end, or each stdin line when interactive. SIGTERM stops it like Ctrl-C."""
+    agent = load(name)
     try:
         asyncio.run(
             _cancellable(
-                _run(solver, name, info, scenario, task, model, args, interactive)
+                _run(agent, name, info, scenario, task, model, args, interactive)
             )
         )
     except asyncio.CancelledError:

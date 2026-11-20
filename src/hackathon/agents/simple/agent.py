@@ -9,8 +9,8 @@ from hebbian_rua.client.llm.robot_tools import CallWrapper
 from hebbian_rua.client.llm.types import RobotToolCall, RobotToolResult
 from hebbian_rua.gemini import GeminiRobotTools
 
+from hackathon.agent import Agent, Context
 from hackathon.rehearse import ARM
-from hackathon.solver import Context, Solver
 from hackathon.spinner import activity
 
 TURNS_PER_INSTRUCTION = 20
@@ -118,7 +118,7 @@ def _without_images(content: types.Content) -> types.Content:
     return types.Content(role=content.role, parts=parts)
 
 
-class Simple(Solver):
+class Simple(Agent):
     """Pass each instruction to Gemini with RUA's robot tools and run its calls."""
 
     def __init__(self, context: Context) -> None:

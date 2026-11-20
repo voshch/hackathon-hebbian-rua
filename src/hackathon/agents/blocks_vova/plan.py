@@ -2,8 +2,8 @@
 
 from pydantic import BaseModel
 
+from hackathon.agents.blocks_vova.perceive import TableObject
 from hackathon.gemini import Gemini
-from hackathon.policy.blocks_vova.perceive import TableObject
 
 PROMPT = (
     "Objects on the table, with their positions in meters (x forward from the robot, "
