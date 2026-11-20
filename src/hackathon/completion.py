@@ -5,8 +5,10 @@ import shlex
 import click
 
 from hackathon import agents
-from hackathon.cli import AgentType, ScenarioType
+from hackathon.cli import AgentType, ModelType, ScenarioType
+from hackathon.prices import PRICES
 from hackathon.scenario import scenarios_root
+from hackathon.settings import models_cache
 
 TEMPLATE = """\
 _hk_scenarios() {
@@ -29,6 +31,14 @@ _hk_agents() {
   done
 }
 
+_hk_models() {
+  if [ -s MODELS_CACHE ]; then
+    cat MODELS_CACHE
+  else
+    printf '%s\\n' PRICED_MODELS
+  fi
+}
+
 _hk() {
   local cur=${COMP_WORDS[COMP_CWORD]} prev=${COMP_WORDS[COMP_CWORD-1]}
   local verb=${COMP_WORDS[1]} words="" flags="" positional=""
@@ -43,6 +53,7 @@ _hk() {
   fi
   case "$prev" in
     --scenario) COMPREPLY=($(compgen -W "$(_hk_scenarios)" -- "$cur")); return ;;
+    --model) COMPREPLY=($(compgen -W "$(_hk_models)" -- "$cur")); return ;;
 VALUE_OPTIONS
   esac
   case "$verb" in
@@ -92,7 +103,9 @@ def bash(group: click.Group) -> str:
             elif isinstance(param, click.Option):
                 names = _long(param.opts + param.secondary_opts)
                 flags.extend(names)
-                if not param.is_flag and not isinstance(param.type, ScenarioType):
+                if not param.is_flag and not isinstance(
+                    param.type, ScenarioType | ModelType
+                ):
                     value_options.update(names)
         cases.append(
             f'    {name}) flags="{" ".join(flags)}" positional={positional} ;;'
@@ -103,6 +116,8 @@ def bash(group: click.Group) -> str:
     return (
         TEMPLATE.replace("SCENARIOS_ROOT", shlex.quote(str(scenarios_root())))
         .replace("AGENTS_ROOT", shlex.quote(agents.__path__[0]))
+        .replace("MODELS_CACHE", shlex.quote(str(models_cache())))
+        .replace("PRICED_MODELS", " ".join(sorted(PRICES)))
         .replace("VERBS", " ".join(verbs))
         .replace("VALUE_OPTIONS", value_case)
         .replace("FLAGS", "\n".join(cases))

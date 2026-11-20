@@ -56,6 +56,12 @@ class AgentType(click.ParamType):
         return value
 
 
+class ModelType(click.ParamType):
+    """A Gemini model name, completed from the cached model list."""
+
+    name = "model"
+
+
 class PointType(click.ParamType):
     name = "x,y,z"
 
@@ -319,6 +325,9 @@ def run_solve(
         raise click.ClickException("the stack is still starting, see `hk logs -f`")
     if not (os.environ.get("GEMINI_API_KEY") or os.environ.get("GOOGLE_API_KEY")):
         raise click.ClickException("set GEMINI_API_KEY, for example in .env")
+    from hackathon.gemini import refresh_models
+
+    refresh_models()
     scenario = scenarios.load(str(info["scenario"])) if info["mode"] == "sim" else None
     task = task or (str(scenario.meta.get("instructions", "")) if scenario else "")
     if interactive:
@@ -477,7 +486,9 @@ def build_cli(settings: Settings, tokens: list[str]) -> click.Group:
     @click.argument("name", type=AgentType(), required=False, default="simple")
     @click.argument("args", nargs=-1, type=click.UNPROCESSED)
     @click.option("--task", help="task text, default the scenario's instructions")
-    @click.option("--model", help="Gemini model, default the agent's own")
+    @click.option(
+        "--model", type=ModelType(), help="Gemini model, default the agent's own"
+    )
     @click.option(
         "-i",
         "--interactive",

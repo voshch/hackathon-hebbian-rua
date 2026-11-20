@@ -27,10 +27,10 @@ hk down                 # stop the arm
 ```
 
 The stack keeps running until `hk down`, whichever terminal you are in, so the
-other terminals are free for anything else. Tab completes verbs, flags and
-scenario names, `hk --help` lists the verbs, and Run Task offers the same
-commands. Without VS Code, `./hk` opens a shell in the container, and
-`./hk <verb>` runs any verb from the host.
+other terminals are free for anything else. Tab completes verbs, flags,
+scenario names and Gemini models, `hk --help` lists the verbs, and Run Task
+offers the same commands. Without VS Code, `./hk` opens a shell in the
+container, and `./hk <verb>` runs any verb from the host.
 
 ## Updating
 

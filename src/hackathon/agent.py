@@ -29,7 +29,7 @@ from hackathon.scenario import Scenario
 from hackathon.settings import data_directory
 from hackathon.spinner import spinning
 
-DEFAULT_MODEL = "gemini-4-carbon"
+DEFAULT_MODEL = "gemini-4-hydrogen"
 
 
 @dataclass

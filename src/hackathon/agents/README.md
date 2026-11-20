@@ -9,10 +9,11 @@ hk solve [<name>] [-i] [--task TEXT] [--model MODEL] [ARGS...]
 
 `<name>` tab-completes from the packages here and defaults to `simple`, which
 passes the task to Gemini with RUA's robot tools. `--task` defaults to the
-scenario's `instructions`. `-i` holds the lease and reads one task per line
-until Ctrl-D, Enter alone runs `--task`, Ctrl-C stops the running one. The
-agent instance lives for the whole session. Everything else goes to the agent
-untouched.
+scenario's `instructions`. `--model` tab-completes from the models the API
+listed at the last `hk solve`, refreshed daily. `-i` holds the lease and reads
+one task per line until Ctrl-D, Enter alone runs `--task`, Ctrl-C stops the
+running one. The agent instance lives for the whole session. Everything else
+goes to the agent untouched.
 
 ## The Agent class
 
@@ -25,7 +26,7 @@ from hackathon.agent import Agent
 class MyAgent(Agent):
     """One line, what it does."""
 
-    model = "gemini-4-carbon"  # default Gemini model, --model overrides it
+    model = "gemini-4-hydrogen"  # default Gemini model, --model overrides it
     cameras = ("sim_top",)  # cameras the lease requires
 
     async def solve(self, task: str) -> None: ...
@@ -50,7 +51,8 @@ The harness takes care of the rest:
 
 - it checks the stack and the Gemini key;
 - it rehomes the arm when `solve` returns, raises or is interrupted;
-- it prints Gemini calls, tokens and cost at the end, also after Ctrl-C, and
+- it prints Gemini calls, tokens and cost (from `hackathon/prices.py`, left out
+  for a model without a price) at the end, also after Ctrl-C, and
   saves that line as `usage.txt` in the record;
 - on the simulator, it prints the ground-truth check (`hk check`).
 
