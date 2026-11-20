@@ -10,9 +10,10 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 import click
+from dotenv import load_dotenv
 
 from hackathon import scenario as scenarios
-from hackathon.settings import Settings, data_directory, load_settings
+from hackathon.settings import REPO_ROOT, Settings, data_directory, load_settings
 
 if TYPE_CHECKING:
     from hackathon.sim.rerun_scene import RerunConfig
@@ -449,6 +450,7 @@ def build_cli(settings: Settings, tokens: list[str]) -> click.Group:
 
 def main(argv: list[str] | None = None) -> int:
     argv = sys.argv[1:] if argv is None else argv
+    load_dotenv(REPO_ROOT / ".env", override=False)
     try:
         settings = load_settings()
     except ValueError as error:

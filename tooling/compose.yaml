@@ -19,9 +19,6 @@ services:
       HACKATHON_IN_CONTAINER: "1"
       HACKATHON_WEB_PORT: ${HACKATHON_WEB_PORT:-9090}
       HACKATHON_GRPC_PORT: ${HACKATHON_GRPC_PORT:-9876}
-    env_file:
-      - path: ../.env
-        required: false
     ports:
       - "127.0.0.1:${HACKATHON_HTTP_PORT:-8792}:8792"
       - "127.0.0.1:${HACKATHON_MEDIA_PORT:-8781}:8781"
