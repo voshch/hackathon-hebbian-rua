@@ -145,53 +145,169 @@ async def run_anthropic(
                 break
 
 
-async def run_gemini(
-    robot: RobotTools, task: str, model: str, instructions: str
-) -> None:
+async def look(station: StationClient, model: str) -> list[object]:
+    """One short Gemini look at the top camera. Returns blocks and pads on the table."""
+    import io
+    import time
+    from dataclasses import dataclass
+
+    import mujoco
+    import numpy as np
     from google import genai
     from google.genai import types
-    from hebbian_rua.gemini import GeminiRobotTools
+    from PIL import Image
+    from pydantic import BaseModel
 
-    robot_tools = GeminiRobotTools(robot)
-    messages = [types.Content(role="user", parts=[types.Part.from_text(text=task)])]
-    configuration = types.GenerateContentConfig(
-        system_instruction=instructions,
-        tools=robot_tools.tools,
-        automatic_function_calling=types.AutomaticFunctionCallingConfig(disable=True),
+    class SeenObject(BaseModel):
+        label: str
+        kind: str
+        color: str
+        point: list[int]
+
+    class Seen(BaseModel):
+        objects: list[SeenObject]
+
+    @dataclass(frozen=True)
+    class Found:
+        label: str
+        kind: str
+        color: str
+        x: float
+        y: float
+
+    jpeg = (await station.camera_jpeg("sim_top")).jpeg
+    print("asking Gemini...", flush=True)
+    started = time.monotonic()
+    prompt = (
+        "The image looks straight down at a table with a robot arm. Point to every small "
+        "cube block and every flat square pad on the table, not the robot. For each, give "
+        "a short label, its kind (block or pad), its color, and its center point as "
+        "[y, x] normalized to 0-1000."
     )
-    async with genai.Client().aio as client:
-        uncertain_outcomes = 0
-        while True:
-            print("asking Gemini...", flush=True)
-            messages.append(await robot_tools.observe())
-            try:
-                response = await client.models.generate_content(
-                    model=model,
-                    config=configuration,
-                    contents=messages,
-                )
-            except Exception as error:
-                print(f"Gemini API error: {error}", flush=True)
-                raise
-            show_gemini(response)
-            turn = await robot_tools.execute(response)
-            messages.extend(turn.messages)
-            show_results(turn.results)
-            if not turn.results:
-                break
-            if any(getattr(result, "halt", False) for result in turn.results):
-                print("Arm faulted. Stopping.", flush=True)
-                break
-            if any(getattr(result, "interrupted", False) for result in turn.results):
-                uncertain_outcomes += 1
-                if uncertain_outcomes >= 3:
-                    print("Stopping after repeated uncertain outcomes.", flush=True)
-                    break
-                print(
-                    "Uncertain outcome. Gemini will see it and can retry.", flush=True
-                )
-                continue
-            uncertain_outcomes = 0
+    async with genai.Client(
+        http_options=types.HttpOptions(timeout=45_000)
+    ).aio as client:
+        response = await client.models.generate_content(
+            model=model,
+            contents=[types.Part.from_bytes(data=jpeg, mime_type="image/jpeg"), prompt],
+            config=types.GenerateContentConfig(
+                response_mime_type="application/json",
+                response_schema=Seen,
+                thinking_config=types.ThinkingConfig(
+                    thinking_level=types.ThinkingLevel.LOW
+                ),
+            ),
+        )
+    thoughts = 0
+    if response.usage_metadata is not None:
+        thoughts = response.usage_metadata.thoughts_token_count or 0
+    print(
+        f"Gemini replied in {time.monotonic() - started:.0f}s (thinking tokens {thoughts})",
+        flush=True,
+    )
+    seen = response.parsed if isinstance(response.parsed, Seen) else Seen.model_validate_json(response.text or "")
+    width, height = Image.open(io.BytesIO(jpeg)).size
+    rotation = np.zeros(9)
+    mujoco.mju_quat2Mat(rotation, np.array([np.sqrt(0.5), 0.0, 0.0, -np.sqrt(0.5)]))
+    rotation = rotation.reshape(3, 3)
+    camera_position = np.array([0.22, 0.0, 0.75])
+    focal = (height / 2) / np.tan(np.radians(50.0) / 2)
+    found = []
+    for item in seen.objects:
+        if item.kind not in ("block", "pad") or len(item.point) != 2:
+            continue
+        down, across = item.point
+        ray_camera = np.array(
+            [
+                (across / 1000 * width - width / 2) / focal,
+                -(down / 1000 * height - height / 2) / focal,
+                -1.0,
+            ]
+        )
+        ray = rotation @ ray_camera
+        plane = 0.03 if item.kind == "block" else 0.0
+        point = camera_position + ((plane - camera_position[2]) / ray[2]) * ray
+        found.append(Found(item.label, item.kind, item.color, float(point[0]), float(point[1])))
+        print(
+            f"  saw {item.color} {item.kind} at {point[0]:.3f}, {point[1]:.3f}",
+            flush=True,
+        )
+    return found
+
+
+async def sort_seen(arm: object, found: list[object]) -> None:
+    """Pick each block Gemini saw and set it on the pad of the same color."""
+    import math
+
+    from hebbian_rua.client.contract.station_api import (
+        ApproachDirection,
+        GraspOrientation,
+        NamedApproach,
+    )
+
+    edge = 0.025
+    pads = {item.color.lower(): item for item in found if item.kind == "pad"}
+    blocks = [item for item in found if item.kind == "block"]
+    order = {"blue": 0, "red": 1, "green": 2}
+    blocks.sort(key=lambda item: order.get(item.color.lower(), 9))
+
+    def orientation_for(block: object) -> GraspOrientation:
+        # Green is at the wrist stop when the head points straight down.
+        # A small upward tilt points the gripper down and slightly forward.
+        if block.color.lower() != "green":
+            return GraspOrientation(approach=NamedApproach.down, jaw_yaw_degrees=90.0)
+        tilt = math.radians(15.0)
+        outward = math.atan2(block.y, block.x)
+        approach = ApproachDirection(
+            [
+                math.sin(tilt) * math.cos(outward),
+                math.sin(tilt) * math.sin(outward),
+                -math.cos(tilt),
+            ]
+        )
+        return GraspOrientation(approach=approach, jaw_yaw_degrees=90.0)
+
+    for block in blocks:
+        pad = pads.get(block.color.lower())
+        if pad is None:
+            print(f"no {block.color} pad in the picture, skipping", flush=True)
+            continue
+        orientation = orientation_for(block)
+        tilted = block.color.lower() == "green"
+        print(f"sorting {block.color}{' with the head tilted up' if tilted else ''}", flush=True)
+
+        async def go(x: float, y: float, z: float) -> bool:
+            result = await arm.move_to_pose(
+                [x, y + edge, z], orientation, max_joint_speed=0.8
+            )
+            print(f"move {x:.3f} {y + edge:.3f} {z:.3f}: {result.outcome}", flush=True)
+            return bool(result.completed)
+
+        await arm.set_gripper(0.8)
+        await go(block.x, block.y, 0.08)
+        if not await go(block.x, block.y, 0.02):
+            await go(block.x, block.y, 0.02)
+        closed = await arm.set_gripper(0.0)
+        print(f"close: {closed.outcome} {getattr(closed, 'detail', '')}", flush=True)
+        detail = str(getattr(closed, "detail", ""))
+        if tilted and "holding" not in detail:
+            print("green was not held, leaving it", flush=True)
+            continue
+        await go(block.x, block.y, 0.08)
+        # Straight down, the cube sits 2.5 cm toward -Y of the tool. With the head tilted,
+        # the held cube sits 1.1 cm toward the robot and 4.2 cm toward +Y of the tool.
+        if tilted:
+            drop_x = pad.x + 0.011
+            drop_y = pad.y - 0.042 - edge
+        else:
+            drop_x = pad.x
+            drop_y = pad.y
+        await go(drop_x, drop_y, 0.08)
+        await go(drop_x, drop_y, 0.035)
+        await arm.set_gripper(0.8)
+        await go(drop_x, drop_y, 0.09)
+
+    await arm.rehome()
 
 
 def report_stop(should_stop: bool) -> None:
@@ -223,7 +339,8 @@ async def run_task(
             case "anthropic":
                 await run_anthropic(robot, task, model, instructions)
             case "gemini":
-                await run_gemini(robot, task, model, instructions)
+                found = await look(station, model)
+                await sort_seen(lease.arm(arm_name), found)
 
 
 if __name__ == "__main__":
