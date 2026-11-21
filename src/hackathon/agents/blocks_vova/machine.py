@@ -1,4 +1,4 @@
-"""The sorting policy as one state machine: each phase handler returns the next phase."""
+"""The sorting agent as one state machine: each phase handler returns the next phase."""
 
 import asyncio
 import json
@@ -8,12 +8,12 @@ from dataclasses import asdict, dataclass, field
 from enum import StrEnum
 from pathlib import Path
 
+from hackathon.agent import Agent, Context
+from hackathon.agents.blocks_vova.perceive import TableObject, perceive
+from hackathon.agents.blocks_vova.plan import Move, plan
 from hackathon.camera import Camera
 from hackathon.grasp import Motion
-from hackathon.policy.blocks_vova.perceive import TableObject, perceive
-from hackathon.policy.blocks_vova.plan import Move, plan
 from hackathon.rehearse import ARM
-from hackathon.solver import Context, Solver
 
 CAMERA = "sim_top"
 RETRIES_PER_MOVE = 2
@@ -68,7 +68,7 @@ class RunState:
         path.write_text(json.dumps(record, indent=2, default=str))
 
 
-class BlocksVova(Solver):
+class BlocksVova(Agent):
     """Perceive and plan with Gemini, scripted pick and place, verify each move."""
 
     cameras = (CAMERA,)

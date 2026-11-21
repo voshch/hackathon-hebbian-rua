@@ -49,6 +49,12 @@ def settings_path() -> Path:
     return REPO_ROOT / "hackathon.toml"
 
 
+def models_cache() -> Path:
+    """Gemini model names, one per line, read by the bash completion."""
+    base = os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache"
+    return Path(base) / "hackathon" / "gemini-models"
+
+
 def data_directory() -> Path:
     """Run outputs: recordings, station traces, snapshots."""
     return Path(os.environ.get("HACKATHON_DATA") or REPO_ROOT / "data")

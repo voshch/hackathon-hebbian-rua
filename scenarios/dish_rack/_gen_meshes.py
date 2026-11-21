@@ -6,13 +6,19 @@ from pathlib import Path
 OUT = Path(__file__).resolve().parent / "meshes"
 
 
-def write_obj(path: Path, vertices: list[tuple[float, float, float]], faces: list[tuple[int, int, int]]) -> None:
+def write_obj(
+    path: Path,
+    vertices: list[tuple[float, float, float]],
+    faces: list[tuple[int, int, int]],
+) -> None:
     lines = [f"v {x:.5f} {y:.5f} {z:.5f}" for x, y, z in vertices]
     lines += ["f " + " ".join(str(index + 1) for index in face) for face in faces]
     path.write_text("\n".join(lines) + "\n")
 
 
-def ring(vertices: list[tuple[float, float, float]], radius: float, z: float, count: int) -> int:
+def ring(
+    vertices: list[tuple[float, float, float]], radius: float, z: float, count: int
+) -> int:
     start = len(vertices)
     for index in range(count):
         angle = 2 * math.pi * index / count
@@ -27,13 +33,21 @@ def wall(faces: list[tuple[int, int, int]], lower: int, upper: int, count: int) 
         faces.append((lower + index, upper + nxt, upper + index))
 
 
-def cap(faces: list[tuple[int, int, int]], center: int, edge: int, count: int, *, up: bool) -> None:
+def cap(
+    faces: list[tuple[int, int, int]], center: int, edge: int, count: int, *, up: bool
+) -> None:
     for index in range(count):
         nxt = (index + 1) % count
-        faces.append((center, edge + index, edge + nxt) if up else (center, edge + nxt, edge + index))
+        faces.append(
+            (center, edge + index, edge + nxt)
+            if up
+            else (center, edge + nxt, edge + index)
+        )
 
 
-def annulus(faces: list[tuple[int, int, int]], outer: int, inner: int, count: int, *, up: bool) -> None:
+def annulus(
+    faces: list[tuple[int, int, int]], outer: int, inner: int, count: int, *, up: bool
+) -> None:
     for index in range(count):
         nxt = (index + 1) % count
         if up:
@@ -105,7 +119,9 @@ def plate(radius: float, rim: float, well: float, count: int = 36) -> tuple[list
     return vertices, faces
 
 
-def bowl(radius: float, height: float, count: int = 36, layers: int = 8) -> tuple[list, list]:
+def bowl(
+    radius: float, height: float, count: int = 36, layers: int = 8
+) -> tuple[list, list]:
     vertices: list[tuple[float, float, float]] = []
     faces: list[tuple[int, int, int]] = []
     thickness = radius * 0.14
@@ -117,7 +133,11 @@ def bowl(radius: float, height: float, count: int = 36, layers: int = 8) -> tupl
         rise = height * (1 - math.cos(along * math.pi / 2))
         outward = max(radius * curve, thickness)
         outer.append(ring(vertices, outward, rise, count))
-        inner.append(ring(vertices, max(outward - thickness, thickness * 0.4), rise + 0.001, count))
+        inner.append(
+            ring(
+                vertices, max(outward - thickness, thickness * 0.4), rise + 0.001, count
+            )
+        )
     for layer in range(layers):
         wall(faces, outer[layer], outer[layer + 1], count)
         wall(faces, inner[layer + 1], inner[layer], count)
@@ -134,13 +154,21 @@ def lunchbox() -> tuple[list, list]:
     return vertices, faces
 
 
-def _open_cup(radius_bottom: float, radius_top: float, height: float, thickness: float, count: int = 28) -> tuple[list, list]:
+def _open_cup(
+    radius_bottom: float,
+    radius_top: float,
+    height: float,
+    thickness: float,
+    count: int = 28,
+) -> tuple[list, list]:
     vertices: list[tuple[float, float, float]] = []
     faces: list[tuple[int, int, int]] = []
     outer_bottom = ring(vertices, radius_bottom, 0.0, count)
     outer_top = ring(vertices, radius_top, height, count)
     inner_top = ring(vertices, radius_top - thickness, height, count)
-    inner_bottom = ring(vertices, max(radius_bottom - thickness, thickness), thickness, count)
+    inner_bottom = ring(
+        vertices, max(radius_bottom - thickness, thickness), thickness, count
+    )
     center = len(vertices)
     vertices.append((0.0, 0.0, thickness))
     under = len(vertices)
@@ -200,7 +228,9 @@ def _rod(
         start = len(vertices)
         for index in range(count):
             angle = 2 * math.pi * index / count
-            vertices.append((at_x, y + radius * math.cos(angle), z + radius * math.sin(angle)))
+            vertices.append(
+                (at_x, y + radius * math.cos(angle), z + radius * math.sin(angle))
+            )
         return start
 
     near = add(x0)
@@ -220,7 +250,9 @@ def fork() -> tuple[list, list]:
     add_box(vertices, faces, -0.046, 0.010, -0.005, 0.005, 0.0, 0.004)
     add_box(vertices, faces, 0.008, 0.022, -0.011, 0.011, 0.0, 0.003)
     for offset in (-0.009, -0.003, 0.003, 0.009):
-        add_box(vertices, faces, 0.020, 0.046, offset - 0.0014, offset + 0.0014, 0.0, 0.0025)
+        add_box(
+            vertices, faces, 0.020, 0.046, offset - 0.0014, offset + 0.0014, 0.0, 0.0025
+        )
     return vertices, faces
 
 
@@ -237,7 +269,16 @@ def _spoon(length: float, bowl_radius: float) -> tuple[list, list]:
     vertices: list[tuple[float, float, float]] = []
     faces: list[tuple[int, int, int]] = []
     handle_end = length * 0.48
-    add_box(vertices, faces, -length / 2, -length / 2 + handle_end, -0.0045, 0.0045, 0.0, 0.0035)
+    add_box(
+        vertices,
+        faces,
+        -length / 2,
+        -length / 2 + handle_end,
+        -0.0045,
+        0.0045,
+        0.0,
+        0.0035,
+    )
     count = 20
     bowl_center = -length / 2 + handle_end + bowl_radius * 0.85
     outer = ring(vertices, bowl_radius, 0.001, count)

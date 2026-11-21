@@ -4,9 +4,11 @@ import shlex
 
 import click
 
-from hackathon import policy
-from hackathon.cli import ScenarioType, SolverType
+from hackathon import agents
+from hackathon.cli import AgentType, ModelType, ScenarioType
+from hackathon.prices import PRICES
 from hackathon.scenario import scenarios_root
+from hackathon.settings import models_cache
 
 TEMPLATE = """\
 _hk_scenarios() {
@@ -18,15 +20,23 @@ _hk_scenarios() {
   done
 }
 
-_hk_solvers() {
+_hk_agents() {
   local file
-  for file in POLICY_ROOT/*/__init__.py; do
+  for file in AGENTS_ROOT/*/__init__.py; do
     [ -e "$file" ] || continue
     file=${file%/__init__.py}
     file=${file##*/}
     case "$file" in _*) continue ;; esac
     printf '%s\\n' "$file"
   done
+}
+
+_hk_models() {
+  if [ -s MODELS_CACHE ]; then
+    cat MODELS_CACHE
+  else
+    printf '%s\\n' PRICED_MODELS
+  fi
 }
 
 _hk() {
@@ -43,6 +53,7 @@ _hk() {
   fi
   case "$prev" in
     --scenario) COMPREPLY=($(compgen -W "$(_hk_scenarios)" -- "$cur")); return ;;
+    --model) COMPREPLY=($(compgen -W "$(_hk_models)" -- "$cur")); return ;;
 VALUE_OPTIONS
   esac
   case "$verb" in
@@ -53,8 +64,8 @@ FLAGS
     *)
       if [ "$positional" = scenario ] && [ "$COMP_CWORD" -eq 2 ]; then
         words=$(_hk_scenarios)
-      elif [ "$positional" = solver ] && [ "$COMP_CWORD" -eq 2 ]; then
-        words=$(_hk_solvers)
+      elif [ "$positional" = agent ] && [ "$COMP_CWORD" -eq 2 ]; then
+        words=$(_hk_agents)
       elif [ -z "$positional" ] && [ -z "$cur" ]; then
         words=$flags
       fi
@@ -85,14 +96,16 @@ def bash(group: click.Group) -> str:
             if isinstance(param, click.Argument) and not positional:
                 if isinstance(param.type, ScenarioType):
                     positional = "scenario"
-                elif isinstance(param.type, SolverType):
-                    positional = "solver"
+                elif isinstance(param.type, AgentType):
+                    positional = "agent"
                 else:
                     positional = "other"
             elif isinstance(param, click.Option):
                 names = _long(param.opts + param.secondary_opts)
                 flags.extend(names)
-                if not param.is_flag and not isinstance(param.type, ScenarioType):
+                if not param.is_flag and not isinstance(
+                    param.type, ScenarioType | ModelType
+                ):
                     value_options.update(names)
         cases.append(
             f'    {name}) flags="{" ".join(flags)}" positional={positional} ;;'
@@ -102,7 +115,9 @@ def bash(group: click.Group) -> str:
     )
     return (
         TEMPLATE.replace("SCENARIOS_ROOT", shlex.quote(str(scenarios_root())))
-        .replace("POLICY_ROOT", shlex.quote(policy.__path__[0]))
+        .replace("AGENTS_ROOT", shlex.quote(agents.__path__[0]))
+        .replace("MODELS_CACHE", shlex.quote(str(models_cache())))
+        .replace("PRICED_MODELS", " ".join(sorted(PRICES)))
         .replace("VERBS", " ".join(verbs))
         .replace("VALUE_OPTIONS", value_case)
         .replace("FLAGS", "\n".join(cases))

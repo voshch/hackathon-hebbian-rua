@@ -1,36 +1,41 @@
-# Policies
+# Agents
 
-One package per solution: `hackathon/policy/<name>/`. Run one on the running
+One package per solution: `hackathon/agents/<name>/`. Run one on the running
 stack with
 
 ```sh
-hk solve <name> [--task TEXT] [--model MODEL] [ARGS...]
+hk solve [<name>] [-i] [--task TEXT] [--model MODEL] [ARGS...]
 ```
 
-`<name>` tab-completes from the packages here. `--task` defaults to the
-scenario's `instructions`. Everything else goes to the solver untouched.
+`<name>` tab-completes from the packages here and defaults to `simple`, which
+passes the task to Gemini with RUA's robot tools. `--task` defaults to the
+scenario's `instructions`. `--model` tab-completes from the models the API
+listed at the last `hk solve`, refreshed daily. `-i` holds the lease and reads
+one task per line until Ctrl-D, Enter alone runs `--task`, Ctrl-C stops the
+running one. The agent instance lives for the whole session. Everything else
+goes to the agent untouched.
 
-## The Solver class
+## The Agent class
 
-A package exposes its solver as `SOLVER` in its `__init__.py`:
+A package exposes its agent as `AGENT` in its `__init__.py`:
 
 ```python
-from hackathon.solver import Solver
+from hackathon.agent import Agent
 
 
-class MySolver(Solver):
+class MyAgent(Agent):
     """One line, what it does."""
 
-    model = "gemini-4-carbon"  # default Gemini model, --model overrides it
+    model = "gemini-4-hydrogen"  # default Gemini model, --model overrides it
     cameras = ("sim_top",)  # cameras the lease requires
 
     async def solve(self, task: str) -> None: ...
 
 
-SOLVER = MySolver
+AGENT = MyAgent
 ```
 
-`hk solve` builds the solver with a `Context` and awaits `solve(task)` in its
+`hk solve` builds the agent with a `Context` and awaits `solve(task)` in its
 own event loop. `self.context` holds:
 
 | Field | What it is |
@@ -39,14 +44,15 @@ own event loop. `self.context` holds:
 | `lease` | RUA `Lease`, held, with the arm enabled; `lease.arm("follower")` moves it |
 | `scenario` | the running `Scenario` in the simulator, `None` on the real arm |
 | `gemini` | `hackathon.gemini.Gemini` for `context.gemini.model` |
-| `record` | a fresh folder, `data/policy/<name>/<time>/`, for anything the run saves |
-| `args` | the forwarded ARGS, to parse as the solver likes |
+| `record` | a fresh folder, `data/agents/<name>/<time>/`, for anything the run saves |
+| `args` | the forwarded ARGS, to parse as the agent likes |
 
 The harness takes care of the rest:
 
 - it checks the stack and the Gemini key;
 - it rehomes the arm when `solve` returns, raises or is interrupted;
-- it prints Gemini calls, tokens and cost at the end, also after Ctrl-C, and
+- it prints Gemini calls, tokens and cost (from `hackathon/prices.py`, left out
+  for a model without a price) at the end, also after Ctrl-C, and
   saves that line as `usage.txt` in the record;
 - on the simulator, it prints the ground-truth check (`hk check`).
 
