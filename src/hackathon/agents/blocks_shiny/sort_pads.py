@@ -205,7 +205,11 @@ async def look(station: StationClient, model: str) -> list[object]:
         f"Gemini replied in {time.monotonic() - started:.0f}s (thinking tokens {thoughts})",
         flush=True,
     )
-    seen = response.parsed if isinstance(response.parsed, Seen) else Seen.model_validate_json(response.text or "")
+    seen = (
+        response.parsed
+        if isinstance(response.parsed, Seen)
+        else Seen.model_validate_json(response.text or "")
+    )
     width, height = Image.open(io.BytesIO(jpeg)).size
     rotation = np.zeros(9)
     mujoco.mju_quat2Mat(rotation, np.array([np.sqrt(0.5), 0.0, 0.0, -np.sqrt(0.5)]))
@@ -227,7 +231,9 @@ async def look(station: StationClient, model: str) -> list[object]:
         ray = rotation @ ray_camera
         plane = 0.03 if item.kind == "block" else 0.0
         point = camera_position + ((plane - camera_position[2]) / ray[2]) * ray
-        found.append(Found(item.label, item.kind, item.color, float(point[0]), float(point[1])))
+        found.append(
+            Found(item.label, item.kind, item.color, float(point[0]), float(point[1]))
+        )
         print(
             f"  saw {item.color} {item.kind} at {point[0]:.3f}, {point[1]:.3f}",
             flush=True,
@@ -274,9 +280,17 @@ async def sort_seen(arm: object, found: list[object]) -> None:
             continue
         orientation = orientation_for(block)
         tilted = block.color.lower() == "green"
-        print(f"sorting {block.color}{' with the head tilted up' if tilted else ''}", flush=True)
+        print(
+            f"sorting {block.color}{' with the head tilted up' if tilted else ''}",
+            flush=True,
+        )
 
-        async def go(x: float, y: float, z: float) -> bool:
+        async def go(
+            x: float,
+            y: float,
+            z: float,
+            orientation: GraspOrientation = orientation,
+        ) -> bool:
             result = await arm.move_to_pose(
                 [x, y + edge, z], orientation, max_joint_speed=0.8
             )
