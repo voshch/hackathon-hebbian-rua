@@ -1,133 +1,315 @@
 description = "Tray, cutlery, tableware and cups in front of the arm, and one drying rack on its right."
 instructions = """
-The tray holds a deep plate, a shallow bowl, a lunchbox, a mug, a plastic cup, and the cutlery.
+The tray holds a deep plate, a shallow bowl, a deep bowl, a lunchbox, a mug, a plastic cup, and the cutlery.
 The cutlery is a fork, a knife, a spoon, a teaspoon and chopsticks.
-The drying rack on the robot's right has plate slots and bowl compartments.
-Stand the deep plate upright in a plate slot.
-Set the shallow bowl in a bowl compartment.
+The drying rack on the robot's right has two tiers.
+Stand the deep plate upright in a slot on the upper tier.
+Set the shallow bowl and the deep bowl in the lower basket.
 """
 task = "rack"
-success = "the deep plate stands upright in a plate slot and the shallow bowl sits in a bowl compartment"
+success = "the deep plate stands upright in an upper slot and both bowls sit in the lower basket"
 mjcf = "dishes.xml"
 
-# Tray in front of the arm, big enough for the dishes and the cutlery.
-# One drying rack on the robot's right: tall plate slots at the back, bowl compartments at the front.
+# Tray in front of the arm. Far edge is x=0.41, inside a tilted reach.
+# The right wall stops at y=-0.05 so the rack can sit in the reachable right side.
+# Two-tier rack: plate slots on top, bowl basket below. Frame is 16 cm tall.
 
 [[objects]]
 name = "tray_floor"
-size = [0.32, 0.26, 0.006]
+size = [0.280, 0.420, 0.006]
 rgba = [0.42, 0.48, 0.54, 1.0]
-pos = [0.34, 0.08, 0.003]
+pos = [0.275, 0.160, 0.003]
 fixed = true
 
 [[objects]]
 name = "tray_front"
-size = [0.008, 0.26, 0.024]
+size = [0.008, 0.420, 0.036]
 rgba = [0.32, 0.38, 0.44, 1.0]
-pos = [0.184, 0.08]
+pos = [0.139, 0.160]
 fixed = true
 
 [[objects]]
 name = "tray_back"
-size = [0.008, 0.26, 0.024]
+size = [0.008, 0.420, 0.036]
 rgba = [0.32, 0.38, 0.44, 1.0]
-pos = [0.496, 0.08]
+pos = [0.411, 0.160]
 fixed = true
 
 [[objects]]
 name = "tray_left"
-size = [0.32, 0.008, 0.024]
+size = [0.280, 0.008, 0.036]
 rgba = [0.32, 0.38, 0.44, 1.0]
-pos = [0.34, 0.206]
+pos = [0.275, 0.366]
 fixed = true
 
 [[objects]]
 name = "tray_right"
-size = [0.32, 0.008, 0.024]
+size = [0.280, 0.008, 0.036]
 rgba = [0.32, 0.38, 0.44, 1.0]
-pos = [0.34, -0.046]
+pos = [0.275, -0.046]
+fixed = true
+
+# Dark frame. Legs run from the table to 16 cm. Top rails and two end handles sit on that.
+# Upper white board is the plate deck. Lower white board is the bowl basket.
+
+[[objects]]
+name = "rack_leg_1"
+size = [0.008, 0.008, 0.160]
+rgba = [0.16, 0.16, 0.17, 1.0]
+pos = [0.145, -0.105, 0.080]
 fixed = true
 
 [[objects]]
-name = "rack_base"
-size = [0.15, 0.20, 0.008]
-rgba = [0.94, 0.95, 0.96, 1.0]
-pos = [0.225, -0.17]
+name = "rack_leg_2"
+size = [0.008, 0.008, 0.160]
+rgba = [0.16, 0.16, 0.17, 1.0]
+pos = [0.315, -0.105, 0.080]
 fixed = true
 
 [[objects]]
-name = "rack_rim_front"
-size = [0.006, 0.20, 0.028]
-rgba = [0.88, 0.90, 0.92, 1.0]
-pos = [0.153, -0.17]
+name = "rack_leg_3"
+size = [0.008, 0.008, 0.160]
+rgba = [0.16, 0.16, 0.17, 1.0]
+pos = [0.145, -0.325, 0.080]
 fixed = true
 
 [[objects]]
-name = "rack_rim_back"
-size = [0.006, 0.20, 0.028]
-rgba = [0.88, 0.90, 0.92, 1.0]
-pos = [0.297, -0.17]
+name = "rack_leg_4"
+size = [0.008, 0.008, 0.160]
+rgba = [0.16, 0.16, 0.17, 1.0]
+pos = [0.315, -0.325, 0.080]
 fixed = true
 
 [[objects]]
-name = "rack_rim_far"
-size = [0.15, 0.006, 0.028]
-rgba = [0.88, 0.90, 0.92, 1.0]
-pos = [0.225, -0.267]
+name = "rack_top_near"
+size = [0.178, 0.008, 0.008]
+rgba = [0.16, 0.16, 0.17, 1.0]
+pos = [0.230, -0.105, 0.152]
 fixed = true
 
 [[objects]]
-name = "rack_rim_near"
-size = [0.15, 0.006, 0.028]
-rgba = [0.88, 0.90, 0.92, 1.0]
-pos = [0.225, -0.073]
+name = "rack_top_far"
+size = [0.178, 0.008, 0.008]
+rgba = [0.16, 0.16, 0.17, 1.0]
+pos = [0.230, -0.325, 0.152]
+fixed = true
+
+[[objects]]
+name = "rack_top_front"
+size = [0.008, 0.228, 0.008]
+rgba = [0.16, 0.16, 0.17, 1.0]
+pos = [0.145, -0.215, 0.152]
+fixed = true
+
+[[objects]]
+name = "rack_top_back"
+size = [0.008, 0.228, 0.008]
+rgba = [0.16, 0.16, 0.17, 1.0]
+pos = [0.315, -0.215, 0.152]
+fixed = true
+
+[[objects]]
+name = "rack_handle_front_a"
+size = [0.008, 0.008, 0.040]
+rgba = [0.16, 0.16, 0.17, 1.0]
+pos = [0.145, -0.155, 0.172]
+fixed = true
+
+[[objects]]
+name = "rack_handle_front_b"
+size = [0.008, 0.008, 0.040]
+rgba = [0.16, 0.16, 0.17, 1.0]
+pos = [0.145, -0.275, 0.172]
+fixed = true
+
+[[objects]]
+name = "rack_handle_front"
+size = [0.008, 0.128, 0.008]
+rgba = [0.16, 0.16, 0.17, 1.0]
+pos = [0.145, -0.215, 0.188]
+fixed = true
+
+[[objects]]
+name = "rack_handle_back_a"
+size = [0.008, 0.008, 0.040]
+rgba = [0.16, 0.16, 0.17, 1.0]
+pos = [0.315, -0.155, 0.172]
+fixed = true
+
+[[objects]]
+name = "rack_handle_back_b"
+size = [0.008, 0.008, 0.040]
+rgba = [0.16, 0.16, 0.17, 1.0]
+pos = [0.315, -0.275, 0.172]
+fixed = true
+
+[[objects]]
+name = "rack_handle_back"
+size = [0.008, 0.128, 0.008]
+rgba = [0.16, 0.16, 0.17, 1.0]
+pos = [0.315, -0.215, 0.188]
+fixed = true
+
+# Upper deck. Five tines leave 2.8 cm slots. The plate rim is 2.0 cm thick.
+[[objects]]
+name = "rack_upper_board"
+size = [0.140, 0.190, 0.004]
+rgba = [0.93, 0.94, 0.95, 1.0]
+pos = [0.230, -0.215, 0.086]
 fixed = true
 
 [[objects]]
 name = "rack_tine_1"
-size = [0.125, 0.005, 0.07]
-rgba = [0.90, 0.92, 0.94, 1.0]
-pos = [0.225, -0.250]
+size = [0.110, 0.004, 0.062]
+rgba = [0.16, 0.16, 0.17, 1.0]
+pos = [0.230, -0.146, 0.119]
 fixed = true
 
 [[objects]]
 name = "rack_tine_2"
-size = [0.125, 0.005, 0.07]
-rgba = [0.90, 0.92, 0.94, 1.0]
-pos = [0.225, -0.230]
+size = [0.110, 0.004, 0.062]
+rgba = [0.16, 0.16, 0.17, 1.0]
+pos = [0.230, -0.178, 0.119]
 fixed = true
 
 [[objects]]
 name = "rack_tine_3"
-size = [0.125, 0.005, 0.07]
-rgba = [0.90, 0.92, 0.94, 1.0]
-pos = [0.225, -0.210]
+size = [0.110, 0.004, 0.062]
+rgba = [0.16, 0.16, 0.17, 1.0]
+pos = [0.230, -0.210, 0.119]
 fixed = true
 
 [[objects]]
 name = "rack_tine_4"
-size = [0.125, 0.005, 0.07]
-rgba = [0.90, 0.92, 0.94, 1.0]
-pos = [0.225, -0.190]
+size = [0.110, 0.004, 0.062]
+rgba = [0.16, 0.16, 0.17, 1.0]
+pos = [0.230, -0.242, 0.119]
 fixed = true
 
 [[objects]]
 name = "rack_tine_5"
-size = [0.125, 0.005, 0.07]
-rgba = [0.90, 0.92, 0.94, 1.0]
-pos = [0.225, -0.170]
+size = [0.110, 0.004, 0.062]
+rgba = [0.16, 0.16, 0.17, 1.0]
+pos = [0.230, -0.274, 0.119]
+fixed = true
+
+# Lower basket. The divider leaves two bays about 9.5 cm wide.
+[[objects]]
+name = "rack_lower_board"
+size = [0.145, 0.195, 0.004]
+rgba = [0.93, 0.94, 0.95, 1.0]
+pos = [0.230, -0.215, 0.020]
 fixed = true
 
 [[objects]]
-name = "rack_split"
-size = [0.13, 0.005, 0.028]
-rgba = [0.88, 0.90, 0.92, 1.0]
-pos = [0.225, -0.152]
+name = "rack_lower_front"
+size = [0.006, 0.195, 0.028]
+rgba = [0.16, 0.16, 0.17, 1.0]
+pos = [0.158, -0.215, 0.036]
+fixed = true
+
+[[objects]]
+name = "rack_lower_back"
+size = [0.006, 0.195, 0.028]
+rgba = [0.16, 0.16, 0.17, 1.0]
+pos = [0.302, -0.215, 0.036]
+fixed = true
+
+[[objects]]
+name = "rack_lower_near"
+size = [0.144, 0.006, 0.028]
+rgba = [0.16, 0.16, 0.17, 1.0]
+pos = [0.230, -0.118, 0.036]
+fixed = true
+
+[[objects]]
+name = "rack_lower_far"
+size = [0.144, 0.006, 0.028]
+rgba = [0.16, 0.16, 0.17, 1.0]
+pos = [0.230, -0.312, 0.036]
+fixed = true
+
+[[objects]]
+name = "rack_wire_x1"
+size = [0.140, 0.003, 0.003]
+rgba = [0.16, 0.16, 0.17, 1.0]
+pos = [0.230, -0.165, 0.026]
+fixed = true
+
+[[objects]]
+name = "rack_wire_x2"
+size = [0.140, 0.003, 0.003]
+rgba = [0.16, 0.16, 0.17, 1.0]
+pos = [0.230, -0.215, 0.026]
+fixed = true
+
+[[objects]]
+name = "rack_wire_x3"
+size = [0.140, 0.003, 0.003]
+rgba = [0.16, 0.16, 0.17, 1.0]
+pos = [0.230, -0.265, 0.026]
+fixed = true
+
+[[objects]]
+name = "rack_wire_y1"
+size = [0.003, 0.185, 0.003]
+rgba = [0.16, 0.16, 0.17, 1.0]
+pos = [0.190, -0.215, 0.026]
+fixed = true
+
+[[objects]]
+name = "rack_wire_y2"
+size = [0.003, 0.185, 0.003]
+rgba = [0.16, 0.16, 0.17, 1.0]
+pos = [0.230, -0.215, 0.026]
+fixed = true
+
+[[objects]]
+name = "rack_wire_y3"
+size = [0.003, 0.185, 0.003]
+rgba = [0.16, 0.16, 0.17, 1.0]
+pos = [0.270, -0.215, 0.026]
 fixed = true
 
 [[objects]]
 name = "rack_bowl_split"
-size = [0.005, 0.07, 0.028]
-rgba = [0.88, 0.90, 0.92, 1.0]
-pos = [0.225, -0.112]
+size = [0.140, 0.004, 0.024]
+rgba = [0.16, 0.16, 0.17, 1.0]
+pos = [0.230, -0.215, 0.036]
+fixed = true
+
+# Small utensil cup on the outer end, same idea as the side caddy.
+[[objects]]
+name = "rack_caddy_floor"
+size = [0.036, 0.028, 0.003]
+rgba = [0.16, 0.16, 0.17, 1.0]
+pos = [0.230, -0.348, 0.045]
+fixed = true
+
+[[objects]]
+name = "rack_caddy_near"
+size = [0.036, 0.003, 0.040]
+rgba = [0.16, 0.16, 0.17, 1.0]
+pos = [0.230, -0.334, 0.065]
+fixed = true
+
+[[objects]]
+name = "rack_caddy_far"
+size = [0.036, 0.003, 0.040]
+rgba = [0.16, 0.16, 0.17, 1.0]
+pos = [0.230, -0.362, 0.065]
+fixed = true
+
+[[objects]]
+name = "rack_caddy_front"
+size = [0.003, 0.026, 0.040]
+rgba = [0.16, 0.16, 0.17, 1.0]
+pos = [0.213, -0.348, 0.065]
+fixed = true
+
+[[objects]]
+name = "rack_caddy_back"
+size = [0.003, 0.026, 0.040]
+rgba = [0.16, 0.16, 0.17, 1.0]
+pos = [0.247, -0.348, 0.065]
 fixed = true

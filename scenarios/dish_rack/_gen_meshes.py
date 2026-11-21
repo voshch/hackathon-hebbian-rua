@@ -147,10 +147,11 @@ def bowl(
 
 
 def lunchbox() -> tuple[list, list]:
+    """9.4 cm by 6.8 cm, 3.4 cm tall. A small bento next to a 13 cm forearm."""
     vertices: list[tuple[float, float, float]] = []
     faces: list[tuple[int, int, int]] = []
-    add_box(vertices, faces, -0.032, 0.032, -0.022, 0.022, 0.0, 0.022)
-    add_box(vertices, faces, -0.034, 0.034, -0.024, 0.024, 0.020, 0.026)
+    add_box(vertices, faces, -0.045, 0.045, -0.032, 0.032, 0.0, 0.028)
+    add_box(vertices, faces, -0.047, 0.047, -0.034, 0.034, 0.026, 0.034)
     return vertices, faces
 
 
@@ -182,16 +183,19 @@ def _open_cup(
 
 
 def mug() -> tuple[list, list]:
-    vertices, faces = _open_cup(0.016, 0.020, 0.048, 0.003)
-    tube = 0.004
-    bend = 0.012
+    """5.2 cm across and 7 cm tall, with a handle the jaw can pinch."""
+    radius = 0.026
+    height = 0.070
+    vertices, faces = _open_cup(0.022, radius, height, 0.0035)
+    tube = 0.0045
+    bend = 0.016
     around = 8
     steps = 14
     rings: list[int] = []
     for step in range(steps + 1):
         angle = math.radians(-50 + 280 * step / steps)
-        center_y = 0.020 + bend * math.cos(angle)
-        center_z = 0.026 + bend * math.sin(angle)
+        center_y = radius + bend * math.cos(angle)
+        center_z = height * 0.55 + bend * math.sin(angle)
         start = len(vertices)
         for spoke in range(around):
             spoke_angle = 2 * math.pi * spoke / around
@@ -211,7 +215,8 @@ def mug() -> tuple[list, list]:
 
 
 def plastic_cup() -> tuple[list, list]:
-    return _open_cup(0.014, 0.020, 0.055, 0.0025)
+    """5.6 cm across the rim and 8 cm tall."""
+    return _open_cup(0.020, 0.028, 0.080, 0.0025)
 
 
 def _rod(
@@ -318,23 +323,38 @@ def chopstick() -> tuple[list, list]:
     return vertices, faces
 
 
+def _scaled(
+    shape: tuple[list, list], length: float, width: float = 1.0
+) -> tuple[list, list]:
+    vertices, faces = shape
+    return [(x * length, y * width, z * width) for x, y, z in vertices], faces
+
+
 def main() -> None:
     OUT.mkdir(exist_ok=True)
     shapes = {
-        "deep_plate": plate(0.038, rim=0.014, well=0.003),
-        "shallow_bowl": bowl(0.026, 0.014),
+        # 11 cm plate, under the 15 cm checklist limit. Rim is 2 cm, so a slot of 2.4 cm holds it upright.
+        "deep_plate": plate(0.055, rim=0.020, well=0.006),
+        "shallow_bowl": bowl(0.045, 0.032),
+        "deep_bowl": bowl(0.042, 0.052),
         "lunchbox": lunchbox(),
         "mug": mug(),
         "plastic_cup": plastic_cup(),
-        "fork": fork(),
-        "knife": knife(),
-        "spoon": spoon(),
-        "teaspoon": teaspoon(),
-        "chopstick": chopstick(),
+        # Cutlery grows from the old ~9 cm toward real pieces, and still lies inside the tray.
+        "fork": _scaled(fork(), 1.25, 1.0),
+        "knife": _scaled(knife(), 1.25, 1.0),
+        "spoon": _scaled(spoon(), 1.65, 1.15),
+        "teaspoon": _scaled(teaspoon(), 1.94, 1.2),
+        "chopstick": _scaled(chopstick(), 1.05, 1.0),
     }
     for name, (vertices, faces) in shapes.items():
         write_obj(OUT / f"{name}.obj", vertices, faces)
-        print(name, len(vertices))
+        xs = [vertex[0] for vertex in vertices]
+        ys = [vertex[1] for vertex in vertices]
+        zs = [vertex[2] for vertex in vertices]
+        print(
+            f"{name:14s} x {min(xs):+.3f}..{max(xs):+.3f}  y {min(ys):+.3f}..{max(ys):+.3f}  z {min(zs):+.3f}..{max(zs):+.3f}"
+        )
     for stale in ("plate_small", "plate_large", "bowl_small", "bowl_large"):
         path = OUT / f"{stale}.obj"
         if path.exists():
