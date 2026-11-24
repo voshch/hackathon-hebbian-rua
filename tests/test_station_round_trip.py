@@ -8,6 +8,9 @@ import numpy as np
 import pytest
 from hebbian_rua import StationClient
 from hebbian_rua.client.contract.station_api import (
+    ArmMode,
+    GraspOrientation,
+    NamedApproach,
     PreviewRefused,
     ProjectedPoseOutcome,
     QuaternionOrientation,
@@ -17,6 +20,7 @@ from hebbian_rua.client.station_client import (
     WorldPositionMeters,
 )
 
+from hackathon.agents.blocks_ducanh.act import OPEN, jaw_direction
 from hackathon.rehearse import wait_for_station
 from hackathon.sim.scene import TOOL_SITE
 from hackathon.sim.simulator import ARM, Simulator, serve
@@ -95,6 +99,41 @@ def test_enable_joint_pose_gripper_rehome(stack: Stack) -> None:
                 assert (await moving.set_gripper(1.0)).completed
                 rehomed = await moving.rehome()
                 assert rehomed.completed, rehomed.detail
+        finally:
+            await client.close()
+
+    asyncio.run(scenario())
+
+
+def test_jaw_direction_points_from_the_tool_to_the_moving_jaw(stack: Stack) -> None:
+    async def scenario() -> None:
+        client = await connected_client(stack)
+        try:
+            arm = client.arm(ARM)
+            async with client.holding_lease("jaw direction") as lease:
+                moving = lease.arm(ARM)
+                if (await arm.state()).mode != ArmMode.holding:
+                    assert (await arm.enable()).completed
+                assert (await moving.set_gripper(OPEN)).completed
+                for yaw in (0.0, 90.0):
+                    orientation = GraspOrientation(
+                        approach=NamedApproach.down, jaw_yaw_degrees=yaw
+                    )
+                    moved = await moving.move_to_pose(
+                        [0.22, 0.0, 0.08], orientation, max_joint_speed=SPEED
+                    )
+                    assert moved.completed, moved.detail
+                    with stack.simulator.lock:
+                        data = stack.simulator.data
+                        offset = (
+                            data.geom("moving_jaw_sph_tip1").xpos
+                            - data.site(TOOL_SITE).xpos
+                        )
+                    horizontal = offset[:2] / np.linalg.norm(offset[:2])
+                    assert horizontal == pytest.approx(
+                        jaw_direction(orientation)[:2], abs=0.05
+                    )
+                assert (await moving.rehome()).completed
         finally:
             await client.close()
 
