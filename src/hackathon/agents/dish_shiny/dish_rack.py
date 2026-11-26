@@ -73,6 +73,10 @@ GRIPPER_OPEN = 0.8
 TILT_DEGREES = 15.0
 
 
+class EffortLimit(RuntimeError):
+    """The arm hit an effort limit. Clearing it leaves the arm holding, so reload."""
+
+
 def tilted(x: float, y: float, degrees: float = TILT_DEGREES) -> GraspOrientation:
     """Tip the head toward the remembered point. Steeper than this slides off it."""
     tilt = math.radians(degrees)
@@ -213,21 +217,56 @@ async def look(station: StationClient, model: str) -> list[Item]:
     return placed
 
 
+def _effort_limit(result: object) -> bool:
+    text = f"{getattr(result, 'outcome', '')} {getattr(result, 'detail', '')}"
+    return "Effort limit" in text
+
+
+def reload_dish_rack() -> int:
+    """Restart the local stack on dish_rack. No local stack means nothing to reset."""
+    from hackathon.service import running_pid, switch_scenario
+
+    if running_pid() is None:
+        print("no local stack to reset", flush=True)
+        return 1
+    return switch_scenario("dish_rack")
+
+
 async def move(
-    arm: object, x: float, y: float, z: float, orientation: GraspOrientation
-) -> bool:
+    arm: object,
+    x: float,
+    y: float,
+    z: float,
+    orientation: GraspOrientation,
+    station: StationClient,
+    mover: object,
+    arm_name: str,
+) -> str:
+    """Move. Returns 'ok' or 'missed'. An effort trip clears the arm and raises."""
     result = await arm.move_to_pose([x, y, z], orientation, max_joint_speed=0.8)
     print(f"move {x:.3f} {y:.3f} {z:.3f}: {result.outcome}", flush=True)
-    return bool(result.completed)
+    if _effort_limit(result):
+        await recover(station, mover, arm_name, stuck=True)
+        detail = str(getattr(result, "detail", "")) or "Effort limit"
+        raise EffortLimit(detail)
+    return "ok" if result.completed else "missed"
 
 
-async def recover(station: StationClient, mover: object, arm_name: str) -> None:
-    """A hard pinch faults the arm. Clear it before the next move."""
+async def recover(
+    station: StationClient, mover: object, arm_name: str, *, stuck: bool = False
+) -> None:
+    """Clear a faulted arm, and a holding arm left stuck after an effort trip.
+
+    A healthy holding arm is the ready state, so this leaves it alone. An effort
+    trip often stays in holding with no fault, and clear_fault does not free it.
+    """
     arm = station.arm(arm_name)
     state = await arm.state()
-    if state.mode != ArmMode.faulted:
+    stuck_holding = stuck and state.mode == ArmMode.holding
+    faulted = state.mode == ArmMode.faulted or state.fault is not None
+    if not stuck_holding and not faulted:
         return
-    print(f"arm faulted: {state.fault}", flush=True)
+    print(f"arm {state.mode}: {state.fault}", flush=True)
     cleared = await arm.clear_fault()
     print(f"clear fault: {cleared.outcome}", flush=True)
     if state.recovery_issue is not None:
@@ -243,15 +282,15 @@ async def recover(station: StationClient, mover: object, arm_name: str) -> None:
 async def close_on(
     arm: object, station: StationClient, mover: object, arm_name: str
 ) -> str:
-    """Close slowly. Returns 'holding', 'missed', or 'faulted'."""
+    """Close slowly. Returns 'holding' or 'missed'. An effort trip raises."""
     closed = await arm.set_gripper(0.0, max_joint_speed=0.4)
     detail = str(getattr(closed, "detail", ""))
     print(f"close: {closed.outcome} {detail}", flush=True)
+    if _effort_limit(closed):
+        await recover(station, mover, arm_name, stuck=True)
+        raise EffortLimit(detail or "Effort limit")
     if "holding" in detail:
         return "holding"
-    if "Effort limit" in detail or "tripped" in detail.lower():
-        await recover(station, mover, arm_name)
-        return "faulted"
     return "missed"
 
 
@@ -266,30 +305,36 @@ async def pinch(
         flush=True,
     )
     await arm.set_gripper(GRIPPER_OPEN)
-    if not await move(arm, x, y, 0.08, DOWN):
+    if await move(arm, x, y, 0.08, DOWN, station, mover, arm_name) != "ok":
         print(f"could not reach above {item.name}", flush=True)
         return None
     # Tilt in place. The lean uses the saved point, so the fingertip stays on it.
-    if not await move(arm, x, y, 0.08, lean):
+    if await move(arm, x, y, 0.08, lean, station, mover, arm_name) != "ok":
         print(f"could not tilt at {item.name}", flush=True)
         await recover(station, mover, arm_name)
         return None
-    if not await move(arm, x, y, low, lean):
+    if await move(arm, x, y, low, lean, station, mover, arm_name) != "ok":
         print(f"tilt onto {item.name} tripped, leaving it", flush=True)
         await recover(station, mover, arm_name)
         return None
     result = await close_on(arm, station, mover, arm_name)
     if result != "holding":
         print(f"{item.name} was not held, leaving it", flush=True)
-        if result != "faulted":
-            await arm.set_gripper(GRIPPER_OPEN)
-            await move(arm, x, y, low + 0.05, lean)
+        await arm.set_gripper(GRIPPER_OPEN)
+        await move(arm, x, y, low + 0.05, lean, station, mover, arm_name)
         return None
-    await move(arm, x, y, low + 0.06, lean)
+    await move(arm, x, y, low + 0.06, lean, station, mover, arm_name)
     return lean
 
 
-async def put(arm: object, item: Item, orientation: GraspOrientation) -> None:
+async def put(
+    arm: object,
+    item: Item,
+    orientation: GraspOrientation,
+    station: StationClient,
+    mover: object,
+    arm_name: str,
+) -> None:
     """Carry the dish to the rack and set it down."""
     parked = Item(
         item.name,
@@ -305,12 +350,13 @@ async def put(arm: object, item: Item, orientation: GraspOrientation) -> None:
     hover = 0.16 if item.kind == "plate" else low + 0.06
     drop = max(low, 0.10) if item.kind == "plate" else low
     print(f"placing {item.name}", flush=True)
-    if not await move(arm, x, y, hover, orientation):
+    arrived = await move(arm, x, y, hover, orientation, station, mover, arm_name)
+    if arrived != "ok":
         orientation = tilted(item.dest_x, item.dest_y)
-        await move(arm, x, y, hover, orientation)
-    await move(arm, x, y, drop, orientation)
+        await move(arm, x, y, hover, orientation, station, mover, arm_name)
+    await move(arm, x, y, drop, orientation, station, mover, arm_name)
     await arm.set_gripper(GRIPPER_OPEN)
-    await move(arm, x, y, hover + 0.04, orientation)
+    await move(arm, x, y, hover + 0.04, orientation, station, mover, arm_name)
 
 
 async def rack(
@@ -320,24 +366,34 @@ async def rack(
         orientation = await pinch(arm, station, arm, arm_name, item)
         if orientation is None:
             continue
-        await put(arm, item, orientation)
+        await put(arm, item, orientation, station, arm, arm_name)
     await arm.rehome()
 
 
 async def run_task(station: StationClient, model: str, arm_name: str) -> None:
     task = "Stand the deep plate in the rack and set both bowls in the basket."
+    reset = False
     async with station.holding_lease(task) as lease:
         arm = station.arm(arm_name)
         mover = lease.arm(arm_name)
-        await recover(station, mover, arm_name)
-        if (await arm.state()).mode != ArmMode.holding:
-            enabled = await arm.enable()
-            if not enabled.completed:
-                raise SystemExit(f"Could not enable the arm: {enabled}")
-        rehomed = await mover.rehome()
-        print(f"rehome: {rehomed.outcome}", flush=True)
-        items = await look(station, model)
-        await rack(mover, station, arm_name, items)
+        try:
+            await recover(station, mover, arm_name)
+            if (await arm.state()).mode != ArmMode.holding:
+                enabled = await arm.enable()
+                if not enabled.completed:
+                    raise SystemExit(f"Could not enable the arm: {enabled}")
+            rehomed = await mover.rehome()
+            print(f"rehome: {rehomed.outcome}", flush=True)
+            items = await look(station, model)
+            await rack(mover, station, arm_name, items)
+        except EffortLimit as error:
+            print(f"Effort limit: {error}", flush=True)
+            reset = True
+    if reset:
+        print("Effort limit: resetting the dish_rack scenario", flush=True)
+        code = reload_dish_rack()
+        if code != 0:
+            raise SystemExit(code)
 
 
 if __name__ == "__main__":
