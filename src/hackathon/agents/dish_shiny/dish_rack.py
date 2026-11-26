@@ -38,6 +38,14 @@ BAY_FAR = (0.230, -0.264)
 
 
 @dataclass(frozen=True)
+class PinchResult:
+    """How a pinch ended. orientation is set only when the dish was held."""
+
+    outcome: str
+    orientation: GraspOrientation | None = None
+
+
+@dataclass(frozen=True)
 class Item:
     name: str
     kind: str
@@ -296,7 +304,7 @@ async def close_on(
 
 async def pinch(
     arm: object, station: StationClient, mover: object, arm_name: str, item: Item
-) -> GraspOrientation | None:
+) -> PinchResult:
     """Save the dish, go there, then tilt toward that saved point and close."""
     x, y, low = remembered_tool(item)
     lean = tilted(x, y)
@@ -307,24 +315,26 @@ async def pinch(
     await arm.set_gripper(GRIPPER_OPEN)
     if await move(arm, x, y, 0.08, DOWN, station, mover, arm_name) != "ok":
         print(f"could not reach above {item.name}", flush=True)
-        return None
+        return PinchResult("unreachable")
     # Tilt in place. The lean uses the saved point, so the fingertip stays on it.
     if await move(arm, x, y, 0.08, lean, station, mover, arm_name) != "ok":
         print(f"could not tilt at {item.name}", flush=True)
         await recover(station, mover, arm_name)
-        return None
+        return PinchResult("tilt_failed")
     if await move(arm, x, y, low, lean, station, mover, arm_name) != "ok":
         print(f"tilt onto {item.name} tripped, leaving it", flush=True)
         await recover(station, mover, arm_name)
-        return None
+        return PinchResult("lower_failed")
     result = await close_on(arm, station, mover, arm_name)
     if result != "holding":
         print(f"{item.name} was not held, leaving it", flush=True)
         await arm.set_gripper(GRIPPER_OPEN)
         await move(arm, x, y, low + 0.05, lean, station, mover, arm_name)
-        return None
-    await move(arm, x, y, low + 0.06, lean, station, mover, arm_name)
-    return lean
+        return PinchResult("missed")
+    lifted = await move(arm, x, y, low + 0.06, lean, station, mover, arm_name)
+    if lifted != "ok":
+        return PinchResult("lift_failed", lean)
+    return PinchResult("held", lean)
 
 
 async def put(
@@ -363,10 +373,10 @@ async def rack(
     arm: object, station: StationClient, arm_name: str, items: list[Item]
 ) -> None:
     for item in items:
-        orientation = await pinch(arm, station, arm, arm_name, item)
-        if orientation is None:
+        pinched = await pinch(arm, station, arm, arm_name, item)
+        if pinched.outcome != "held" or pinched.orientation is None:
             continue
-        await put(arm, item, orientation, station, arm, arm_name)
+        await put(arm, item, pinched.orientation, station, arm, arm_name)
     await arm.rehome()
 
 
