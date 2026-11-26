@@ -1,0 +1,47 @@
+# Mass in kilograms and MuJoCo friction (slide, spin, roll) for every dish-rack prop.
+# The generator writes these onto the geoms. Cutlery handles are thickened in the
+# meshes; these masses are estimates for the plastic stand-ins, not a kitchen scale.
+
+[deep_plate]
+mass = 0.08
+friction = [1.0, 0.03, 0.003]
+
+[shallow_bowl]
+mass = 0.06
+friction = [1.0, 0.03, 0.003]
+
+[deep_bowl]
+mass = 0.07
+friction = [1.0, 0.03, 0.003]
+
+[lunchbox]
+mass = 0.08
+friction = [1.0, 0.03, 0.003]
+
+[mug]
+mass = 0.07
+friction = [1.0, 0.03, 0.003]
+
+[plastic_cup]
+mass = 0.03
+friction = [1.0, 0.03, 0.003]
+
+[fork]
+mass = 0.03
+friction = [1.0, 0.03, 0.003]
+
+[knife]
+mass = 0.03
+friction = [1.0, 0.03, 0.003]
+
+[spoon]
+mass = 0.03
+friction = [1.0, 0.03, 0.003]
+
+[teaspoon]
+mass = 0.02
+friction = [1.0, 0.03, 0.003]
+
+[chopstick]
+mass = 0.01
+friction = [1.0, 0.03, 0.003]

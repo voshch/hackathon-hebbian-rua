@@ -279,38 +279,39 @@ rgba = [0.16, 0.16, 0.17, 1.0]
 pos = [0.230, -0.215, 0.036]
 fixed = true
 
-# Small utensil cup on the outer end, same idea as the side caddy.
+# Utensil cup, in front of the rack and inside the arm's downward reach.
+# The outer-end cup was about 0.42 m from the base, so every drop was skipped.
 [[objects]]
 name = "rack_caddy_floor"
 size = [0.036, 0.028, 0.003]
 rgba = [0.16, 0.16, 0.17, 1.0]
-pos = [0.230, -0.348, 0.045]
+pos = [0.280, -0.050, 0.045]
 fixed = true
 
 [[objects]]
 name = "rack_caddy_near"
 size = [0.036, 0.003, 0.040]
 rgba = [0.16, 0.16, 0.17, 1.0]
-pos = [0.230, -0.334, 0.065]
+pos = [0.280, -0.036, 0.065]
 fixed = true
 
 [[objects]]
 name = "rack_caddy_far"
 size = [0.036, 0.003, 0.040]
 rgba = [0.16, 0.16, 0.17, 1.0]
-pos = [0.230, -0.362, 0.065]
+pos = [0.280, -0.064, 0.065]
 fixed = true
 
 [[objects]]
 name = "rack_caddy_front"
 size = [0.003, 0.026, 0.040]
 rgba = [0.16, 0.16, 0.17, 1.0]
-pos = [0.213, -0.348, 0.065]
+pos = [0.263, -0.050, 0.065]
 fixed = true
 
 [[objects]]
 name = "rack_caddy_back"
 size = [0.003, 0.026, 0.040]
 rgba = [0.16, 0.16, 0.17, 1.0]
-pos = [0.247, -0.348, 0.065]
+pos = [0.297, -0.050, 0.065]
 fixed = true

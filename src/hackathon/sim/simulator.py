@@ -34,15 +34,47 @@ RENDER_SIZE = (640, 480)
 OBJECTS_PERIOD_SECONDS = 0.5
 
 
+def _free_bodies(simulator: "Simulator") -> dict[str, dict[str, list[float]]]:
+    """Poses of the scenario's free bodies, such as the plate and the cutlery.
+
+    The box objects stay in `objects`. These meshes are attached from the MJCF,
+    so their body names carry the scenario prefix.
+    """
+    model = simulator.model
+    data = simulator.data
+    prefix = f"{simulator.scenario.name}/"
+    found: dict[str, dict[str, list[float]]] = {}
+    for index in range(model.nbody):
+        name = mujoco.mj_id2name(model, mujoco.mjtObj.mjOBJ_BODY, index) or ""
+        if not name.startswith(prefix):
+            continue
+        address = int(model.body_jntadr[index])
+        if int(model.body_jntnum[index]) < 1 or address < 0:
+            continue
+        if int(model.jnt_type[address]) != int(mujoco.mjtJoint.mjJNT_FREE):
+            continue
+        body = data.body(index)
+        found[name.removeprefix(prefix)] = {
+            "pos": [float(value) for value in body.xpos],
+            "xmat": [float(value) for value in body.xmat],
+        }
+    return found
+
+
 def write_objects(simulator: "Simulator", path: Path) -> None:
-    """Ground truth for checks: each scenario object's position in meters."""
+    """Ground truth for checks: box positions, plus free-body poses."""
     positions = {
         item.name: [float(value) for value in simulator.data.body(item.name).xpos]
         for item in simulator.scenario.objects
     }
-    record = {"scenario": simulator.scenario.name, "time": simulator.data.time}
+    record = {
+        "scenario": simulator.scenario.name,
+        "time": simulator.data.time,
+        "objects": positions,
+        "bodies": _free_bodies(simulator),
+    }
     temporary = path.with_suffix(".tmp")
-    temporary.write_text(json.dumps({**record, "objects": positions}))
+    temporary.write_text(json.dumps(record))
     temporary.replace(path)
 
 

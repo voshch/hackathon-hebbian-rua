@@ -505,9 +505,11 @@ def build_cli(settings: Settings, tokens: list[str]) -> click.Group:
         return run_solve(name, list(args), task, model, interactive)
 
     @cli.command(
-        short_help="check a sorting scenario against simulator ground truth",
-        help="Report each block's offset from the pad named <block>_pad and whether it "
-        "rests inside. Exit code 0 when every block is in place, 1 otherwise.",
+        short_help="check the running scenario against simulator ground truth",
+        help="Sorting: each block's offset from the pad named <block>_pad. Dish rack: "
+        "whether the plate stands upright in the near upper slot, and whether each "
+        "utensil is inside the caddy. Exit code 0 when every checked item is in place, "
+        "1 otherwise.",
     )
     def check() -> int:
         from hackathon.check import report

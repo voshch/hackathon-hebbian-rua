@@ -1,9 +1,20 @@
-"""Meshes for the dish-rack props. Z is up and each mesh sits on z = 0."""
+"""Meshes for the dish-rack props. Z is up and each mesh sits on z = 0.
+
+Cutlery handles are 8-12 mm thick on purpose, so the SO-101 jaw has something to
+close on. The local origin is the middle of the handle, on the bottom face.
+"""
 
 import math
+import re
+import tomllib
 from pathlib import Path
 
 OUT = Path(__file__).resolve().parent / "meshes"
+PROPS = Path(__file__).resolve().parent / "props.toml"
+DISHES = Path(__file__).resolve().parent / "dishes.xml"
+# Handle cross-section. Real cutlery is thinner than this.
+HANDLE_WIDTH = 0.012
+HANDLE_THICK = 0.010
 
 
 def write_obj(
@@ -249,14 +260,35 @@ def _rod(
     cap(faces, center_far, far, count, up=True)
 
 
+def _handle(
+    vertices: list[tuple[float, float, float]],
+    faces: list[tuple[int, int, int]],
+    half_length: float,
+    width: float = HANDLE_WIDTH,
+    thick: float = HANDLE_THICK,
+) -> None:
+    """Handle centered on the origin. The head of the utensil continues in +X."""
+    half_width = width / 2
+    add_box(
+        vertices,
+        faces,
+        -half_length,
+        half_length,
+        -half_width,
+        half_width,
+        0.0,
+        thick,
+    )
+
+
 def fork() -> tuple[list, list]:
     vertices: list[tuple[float, float, float]] = []
     faces: list[tuple[int, int, int]] = []
-    add_box(vertices, faces, -0.046, 0.010, -0.005, 0.005, 0.0, 0.004)
-    add_box(vertices, faces, 0.008, 0.022, -0.011, 0.011, 0.0, 0.003)
+    _handle(vertices, faces, 0.028)
+    add_box(vertices, faces, 0.024, 0.042, -0.011, 0.011, 0.0, 0.008)
     for offset in (-0.009, -0.003, 0.003, 0.009):
         add_box(
-            vertices, faces, 0.020, 0.046, offset - 0.0014, offset + 0.0014, 0.0, 0.0025
+            vertices, faces, 0.040, 0.070, offset - 0.0014, offset + 0.0014, 0.0, 0.006
         )
     return vertices, faces
 
@@ -264,43 +296,34 @@ def fork() -> tuple[list, list]:
 def knife() -> tuple[list, list]:
     vertices: list[tuple[float, float, float]] = []
     faces: list[tuple[int, int, int]] = []
-    add_box(vertices, faces, -0.046, -0.006, -0.006, 0.006, 0.0, 0.005)
-    add_box(vertices, faces, -0.008, 0.030, -0.008, 0.002, 0.0, 0.002)
-    add_box(vertices, faces, 0.028, 0.046, -0.004, 0.001, 0.0, 0.0016)
+    _handle(vertices, faces, 0.025)
+    add_box(vertices, faces, 0.022, 0.055, -0.010, 0.002, 0.0, 0.004)
+    add_box(vertices, faces, 0.052, 0.072, -0.006, 0.000, 0.0, 0.002)
     return vertices, faces
 
 
-def _spoon(length: float, bowl_radius: float) -> tuple[list, list]:
+def _spoon(
+    handle_half: float, bowl_radius: float, width: float, thick: float
+) -> tuple[list, list]:
     vertices: list[tuple[float, float, float]] = []
     faces: list[tuple[int, int, int]] = []
-    handle_end = length * 0.48
-    add_box(
-        vertices,
-        faces,
-        -length / 2,
-        -length / 2 + handle_end,
-        -0.0045,
-        0.0045,
-        0.0,
-        0.0035,
-    )
+    _handle(vertices, faces, handle_half, width, thick)
     count = 20
-    bowl_center = -length / 2 + handle_end + bowl_radius * 0.85
-    outer = ring(vertices, bowl_radius, 0.001, count)
-    # shift the ring onto the bowl center
+    bowl_center = handle_half + bowl_radius * 0.85
+    outer = ring(vertices, bowl_radius, 0.002, count)
     for index in range(count):
         x, y, z = vertices[outer + index]
         vertices[outer + index] = (x + bowl_center, y * 0.8, z)
     lip = len(vertices)
     for index in range(count):
         x, y, _ = vertices[outer + index]
-        vertices.append((x, y, 0.007))
+        vertices.append((x, y, thick))
     floor = len(vertices)
     for index in range(count):
         x, y, _ = vertices[outer + index]
-        vertices.append((bowl_center + (x - bowl_center) * 0.55, y * 0.55, 0.002))
+        vertices.append((bowl_center + (x - bowl_center) * 0.55, y * 0.55, 0.003))
     center = len(vertices)
-    vertices.append((bowl_center, 0.0, 0.002))
+    vertices.append((bowl_center, 0.0, 0.003))
     wall(faces, outer, lip, count)
     annulus(faces, lip, floor, count, up=True)
     cap(faces, center, floor, count, up=True)
@@ -308,26 +331,45 @@ def _spoon(length: float, bowl_radius: float) -> tuple[list, list]:
 
 
 def spoon() -> tuple[list, list]:
-    return _spoon(0.092, 0.014)
+    return _spoon(0.030, 0.016, HANDLE_WIDTH, HANDLE_THICK)
 
 
 def teaspoon() -> tuple[list, list]:
-    return _spoon(0.068, 0.010)
+    return _spoon(0.022, 0.010, 0.010, 0.008)
 
 
 def chopstick() -> tuple[list, list]:
+    """One 10 mm stick. The origin is the middle, which is the grasp point."""
     vertices: list[tuple[float, float, float]] = []
     faces: list[tuple[int, int, int]] = []
-    _rod(vertices, faces, -0.055, 0.055, -0.004, 0.003, 0.0025)
-    _rod(vertices, faces, -0.055, 0.055, 0.004, 0.003, 0.0025)
+    _rod(vertices, faces, -0.055, 0.055, 0.0, 0.00433, 0.005)
     return vertices, faces
 
 
-def _scaled(
-    shape: tuple[list, list], length: float, width: float = 1.0
-) -> tuple[list, list]:
-    vertices, faces = shape
-    return [(x * length, y * width, z * width) for x, y, z in vertices], faces
+def apply_props() -> None:
+    """Stamp props.toml mass and friction onto each geom in dishes.xml."""
+    props = tomllib.loads(PROPS.read_text(encoding="utf-8"))
+    text = DISHES.read_text(encoding="utf-8")
+    for name, item in props.items():
+        mass = f"{float(item['mass']):.2f}"
+        friction = " ".join(f"{float(value):g}" for value in item["friction"])
+        updated, count = re.subn(
+            rf'(mesh="{name}" mass=")[^"]*(")',
+            rf"\g<1>{mass}\2",
+            text,
+            count=1,
+        )
+        if count != 1:
+            raise SystemExit(f"props.toml names {name}, dishes.xml has no such geom")
+        text, count = re.subn(
+            rf'(mesh="{name}"[^>]*friction=")[^"]*(")',
+            rf"\g<1>{friction}\2",
+            updated,
+            count=1,
+        )
+        if count != 1:
+            raise SystemExit(f"dishes.xml geom {name} has no friction")
+    DISHES.write_text(text, encoding="utf-8")
 
 
 def main() -> None:
@@ -340,12 +382,11 @@ def main() -> None:
         "lunchbox": lunchbox(),
         "mug": mug(),
         "plastic_cup": plastic_cup(),
-        # Cutlery grows from the old ~9 cm toward real pieces, and still lies inside the tray.
-        "fork": _scaled(fork(), 1.25, 1.0),
-        "knife": _scaled(knife(), 1.25, 1.0),
-        "spoon": _scaled(spoon(), 1.65, 1.15),
-        "teaspoon": _scaled(teaspoon(), 1.94, 1.2),
-        "chopstick": _scaled(chopstick(), 1.05, 1.0),
+        "fork": fork(),
+        "knife": knife(),
+        "spoon": spoon(),
+        "teaspoon": teaspoon(),
+        "chopstick": chopstick(),
     }
     for name, (vertices, faces) in shapes.items():
         write_obj(OUT / f"{name}.obj", vertices, faces)
@@ -359,6 +400,7 @@ def main() -> None:
         path = OUT / f"{stale}.obj"
         if path.exists():
             path.unlink()
+    apply_props()
 
 
 if __name__ == "__main__":

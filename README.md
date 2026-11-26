@@ -40,6 +40,10 @@ scenario names and Gemini models, `hk --help` lists the verbs, and Run Task
 offers the same commands. Without VS Code, `./hk` opens a shell in the
 container, and `./hk <verb>` runs any verb from the host.
 
+## Sim assumptions
+
+Cutlery handles are 8–12 mm thick so the SO-101 jaw can close on them. Real handles are thinner; this is a sim choice. The chopstick is one 10 mm stick, not a pair. Mass and friction for every prop are in `scenarios/dish_rack/props.toml`.
+
 ## Updating
 
 ```sh
