@@ -21,7 +21,8 @@
       <freejoint name="shallow_bowl"/>
       <geom type="mesh" mesh="shallow_bowl" mass="0.06" rgba="0.25 0.78 0.82 1" friction="1 0.03 0.003"/>
     </body>
-    <body name="deep_bowl" pos="0.208 0.250 0.008">
+    <!-- In front of the tray. The +Y lip is 0.225 m from the base, clear of the plate. -->
+    <body name="deep_bowl" pos="0.085 0.166 0.008">
       <freejoint name="deep_bowl"/>
       <geom type="mesh" mesh="deep_bowl" mass="0.07" rgba="0.95 0.45 0.38 1" friction="1 0.03 0.003"/>
     </body>

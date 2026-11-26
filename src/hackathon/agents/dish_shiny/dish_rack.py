@@ -53,7 +53,7 @@ class Item:
 DEFAULTS = (
     Item("deep plate", "plate", 0.210, 0.020, 0.055, 0.020, *SLOT),
     Item("shallow bowl", "bowl", 0.205, 0.140, 0.045, 0.033, *BAY_NEAR),
-    Item("deep bowl", "bowl", 0.208, 0.250, 0.042, 0.053, *BAY_FAR),
+    Item("deep bowl", "bowl", 0.085, 0.166, 0.042, 0.053, *BAY_FAR),
 )
 
 
