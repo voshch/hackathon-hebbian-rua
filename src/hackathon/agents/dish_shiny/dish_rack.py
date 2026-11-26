@@ -1,7 +1,7 @@
 """Stand the deep plate in the rack and set both bowls in the lower basket.
 
 Gemini looks once at the top camera. The arm then pinches each rim and carries it.
-The plate is tipped into the near upper slot. The bowls go into the two lower bays.
+The plate is set down at the near upper slot. The bowls go into the two lower bays.
 
     uv run python src/hackathon/agents/dish_shiny/dish_rack.py
 
@@ -68,9 +68,12 @@ class Seen(BaseModel):
 
 
 DOWN = GraspOrientation(approach=NamedApproach.down, jaw_yaw_degrees=90.0)
+# The opening and lean that held the plate: jaw open, tipped 15 degrees at the lip.
+GRIPPER_OPEN = 0.8
+TILT_DEGREES = 15.0
 
 
-def tilted(x: float, y: float, degrees: float = 20.0) -> GraspOrientation:
+def tilted(x: float, y: float, degrees: float = TILT_DEGREES) -> GraspOrientation:
     """Tip the head toward the remembered point. Steeper than this slides off it."""
     tilt = math.radians(degrees)
     outward = math.atan2(y, x)
@@ -85,13 +88,12 @@ def tilted(x: float, y: float, degrees: float = 20.0) -> GraspOrientation:
 
 
 def remembered_tool(item: Item) -> tuple[float, float, float]:
-    """Tool 1 cm past the +Y face, and a height that meets the rim without burying it.
+    """Tool 1 cm past the +Y face, 6 mm under the rim top.
 
-    The wrist trips if the tool is driven down through the dish.
+    The plate's rim top is 2.8 cm. Closing there, not above the rim, is what held it.
     """
     top = 0.008 + item.height
-    low = max(0.034, top - 0.012)
-    return item.x, item.y + item.radius + 0.010, low
+    return item.x, item.y + item.radius + 0.010, top - 0.006
 
 
 def table_point(
@@ -263,7 +265,7 @@ async def pinch(
         f"remembered {item.name} at {item.x:.3f}, {item.y:.3f}",
         flush=True,
     )
-    await arm.set_gripper(0.5)
+    await arm.set_gripper(GRIPPER_OPEN)
     if not await move(arm, x, y, 0.08, DOWN):
         print(f"could not reach above {item.name}", flush=True)
         return None
@@ -280,7 +282,7 @@ async def pinch(
     if result != "holding":
         print(f"{item.name} was not held, leaving it", flush=True)
         if result != "faulted":
-            await arm.set_gripper(0.5)
+            await arm.set_gripper(GRIPPER_OPEN)
             await move(arm, x, y, low + 0.05, lean)
         return None
     await move(arm, x, y, low + 0.06, lean)
@@ -288,7 +290,7 @@ async def pinch(
 
 
 async def put(arm: object, item: Item, orientation: GraspOrientation) -> None:
-    """Carry to the rack. The plate gets a steep tilt so it can stand in the slot."""
+    """Carry the dish to the rack and set it down."""
     parked = Item(
         item.name,
         item.kind,
@@ -301,20 +303,13 @@ async def put(arm: object, item: Item, orientation: GraspOrientation) -> None:
     )
     x, y, low = remembered_tool(parked)
     hover = 0.16 if item.kind == "plate" else low + 0.06
+    drop = max(low, 0.10) if item.kind == "plate" else low
     print(f"placing {item.name}", flush=True)
     if not await move(arm, x, y, hover, orientation):
         orientation = tilted(item.dest_x, item.dest_y)
         await move(arm, x, y, hover, orientation)
-    if item.kind == "plate":
-        upright = tilted(item.dest_x, item.dest_y, 70.0)
-        if await move(arm, x, y, hover, upright):
-            orientation = upright
-        else:
-            print("could not tip the plate, setting it on the upper deck", flush=True)
-        await move(arm, x, y, max(low, 0.10), orientation)
-    else:
-        await move(arm, x, y, low, orientation)
-    await arm.set_gripper(0.8)
+    await move(arm, x, y, drop, orientation)
+    await arm.set_gripper(GRIPPER_OPEN)
     await move(arm, x, y, hover + 0.04, orientation)
 
 
