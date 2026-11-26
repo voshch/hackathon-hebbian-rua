@@ -26,6 +26,14 @@ hk scenario sort_pads   # switch scenario
 hk down                 # stop the arm
 ```
 
+The dish rack is a separate scene. Load it, run the grasp, and open the viewer with WebGL:
+
+```text
+hk scenario dish_rack
+uv run python src/hackathon/agents/dish_shiny/dish_rack.py
+http://127.0.0.1:9090/?url=rerun+http://127.0.0.1:9876/proxy&renderer=webgl
+```
+
 The stack keeps running until `hk down`, whichever terminal you are in, so the
 other terminals are free for anything else. Tab completes verbs, flags,
 scenario names and Gemini models, `hk --help` lists the verbs, and Run Task
