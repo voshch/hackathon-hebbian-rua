@@ -9,40 +9,67 @@ unchanged.
 
 ## First steps
 
-Needs Docker or Podman, and VS Code with the Dev Containers extension. From the
-repo root:
+Needs Docker or Podman. On Windows, install Docker Desktop, then turn on WSL
+integration for Ubuntu under Settings, Resources, WSL integration. Clone the
+repo inside Ubuntu, for example `~/src/hackathon`, not under `/mnt/c` or
+Documents. A Windows copy of the folder makes `./hk` fail. Put a Gemini key in
+`.env` at the repo root before an agent that looks at the camera:
 
 ```sh
-./hk code               # start the container, attach VS Code to it
+GEMINI_API_KEY=...
 ```
 
-Then, in a VS Code terminal:
+From that repo root:
+
+```sh
+./hk                    # shell in the container; the first run builds the image
+```
+
+`./hk code` attaches VS Code instead, and needs the Dev Containers extension.
+Opening VS Code can fail from Ubuntu when `code` points at the Windows app.
+The shell from `./hk` is enough.
+
+Then, at the `dev@...:/workspace$` prompt:
 
 ```sh
 hk up                   # start the simulated arm in the background
-hk web                  # open the live view in your browser
-hk hello                # drive the arm: enable, joint and pose moves, gripper, rehome
 hk scenario sort_pads   # switch scenario
+uv run python src/hackathon/agents/blocks_shiny/sort_pads.py
 hk down                 # stop the arm
 ```
 
-The dish rack is a separate scene. Load it, run the grasp, and open the viewer with WebGL:
+`hk hello` drives the arm through enable, a joint move, a pose move, the
+gripper, and rehome. The viewer, in a browser on the host:
+
+```text
+http://127.0.0.1:9090/?url=rerun+http://127.0.0.1:9876/proxy&renderer=webgl
+```
+
+The dish rack is a separate scene. The plate script pinches the plate and both
+bowls. `hk check` then scores the plate in the near upper slot and each utensil
+in the caddy:
 
 ```text
 hk scenario dish_rack
 uv run python src/hackathon/agents/dish_shiny/dish_rack.py
-http://127.0.0.1:9090/?url=rerun+http://127.0.0.1:9876/proxy&renderer=webgl
+hk check
+```
+
+Ten fresh poses of every dish, or of one kind:
+
+```sh
+uv run python -m hackathon.agents.dish_shiny.reliability
+uv run python -m hackathon.agents.dish_shiny.reliability --kinds knife --trials 10
 ```
 
 The stack keeps running until `hk down`, whichever terminal you are in, so the
 other terminals are free for anything else. Tab completes verbs, flags,
-scenario names and Gemini models, `hk --help` lists the verbs, and Run Task
-offers the same commands. Without VS Code, `./hk` opens a shell in the
-container, and `./hk <verb>` runs any verb from the host.
+scenario names and Gemini models, and `hk --help` lists the verbs. `./hk <verb>`
+runs any verb from the host.
 
 ## Sim assumptions
 
-Cutlery handles are 8–12 mm thick so the SO-101 jaw can close on them. Real handles are thinner; this is a sim choice. The chopstick is one 10 mm stick, not a pair. Mass and friction for every prop are in `scenarios/dish_rack/props.toml`.
+Cutlery handles are 8–12 mm thick so the SO-101 jaw can close on them. Real handles are thinner; this is a sim choice. The chopstick is one 10 mm stick, not a pair. Mass and friction for every prop are in `scenarios/dish_rack/props.toml`. The utensil cup sits in front of the rack, at (0.280, -0.050), inside the arm's downward reach. The cup that used to sit at the outer end was too far for a drop.
 
 ## Updating
 
@@ -120,7 +147,8 @@ Notes:
 
 - On WSL, clone the repo inside the WSL filesystem (for example `~/src/hackathon`),
   not under `/mnt/c`. Bind mounts from the Windows drive are slow and break file
-  watching and permissions.
+  watching and permissions. With Docker Desktop, enable that Ubuntu distro under
+  Settings, Resources, WSL integration, or `./hk` reports that `docker` is missing.
 - With docker-ce inside WSL (no Docker Desktop), set the VS Code setting
   `dev.containers.executeInWSL` to `true` before `./hk code`. With Podman, set
   `dev.containers.dockerPath` to `podman`.
