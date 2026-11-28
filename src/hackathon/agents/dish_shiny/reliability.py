@@ -29,7 +29,12 @@ from hebbian_rua.client.environment import load_environment
 from hebbian_rua.client.station_client import DEFAULT_MEDIA_SERVER, DEFAULT_SERVER
 
 from hackathon.agents.dish_shiny.act import grasp_handle, jaw_yaw, place_utensil
-from hackathon.agents.dish_shiny.config import CUTLERY_THICKNESS
+from hackathon.agents.dish_shiny.config import (
+    CUTLERY_THICKNESS,
+    REACH_MARGIN_METERS,
+    REACH_MAX_METERS,
+    REACH_MIN_METERS,
+)
 from hackathon.agents.dish_shiny.dish_rack import (
     SLOT,
     EffortLimit,
@@ -88,12 +93,22 @@ def _pose(text: str, body: str, x: float, y: float, yaw: float) -> str:
     return updated
 
 
-def _sample(rng: random.Random) -> tuple[float, float, float]:
-    return (
-        rng.uniform(*X_RANGE),
-        rng.uniform(*Y_RANGE),
-        rng.uniform(-180.0, 180.0),
-    )
+def _sample(rng: random.Random, in_reach: bool = True) -> tuple[float, float, float]:
+    """A tray pose. By default only poses the arm can reach are drawn.
+
+    Otherwise about half the box lies past the reach limit, the plan stage skips
+    those, and the table reads as a grasp failure when it is a sampling choice.
+    The rng is consumed the same way whichever kinds run, so seeds still line up.
+    """
+    low = REACH_MIN_METERS + REACH_MARGIN_METERS
+    high = REACH_MAX_METERS - REACH_MARGIN_METERS
+    for _ in range(10_000):
+        x = rng.uniform(*X_RANGE)
+        y = rng.uniform(*Y_RANGE)
+        yaw = rng.uniform(-180.0, 180.0)
+        if not in_reach or low <= math.hypot(x, y) <= high:
+            return x, y, yaw
+    raise RuntimeError("no tray pose inside the reach band")
 
 
 def _perceive_cutlery(
@@ -139,9 +154,15 @@ def _planned(kind: str, utensils: list[Utensil], plate: Item | None) -> tuple[st
     return "ok", ""
 
 
-async def _act_cutlery(arm: object, item: Utensil) -> tuple[str, str]:
+async def _act_cutlery(arm: object, item: Utensil, attempt: int = 0) -> tuple[str, str]:
     grasped = await grasp_handle(
-        arm, item.x, item.y, item.z, CUTLERY_THICKNESS[item.kind], item.yaw_degrees
+        arm,
+        item.x,
+        item.y,
+        item.z,
+        CUTLERY_THICKNESS[item.kind],
+        item.yaw_degrees,
+        attempt,
     )
     if not grasped.ok:
         return "grasp", grasped.reason or "not_held"
@@ -191,7 +212,7 @@ async def _attempt(
                     stage, reason = await _act_plate(mover, station, arm_name, plate)
                 else:
                     assert utensil is not None
-                    stage, reason = await _act_cutlery(mover, utensil)
+                    stage, reason = await _act_cutlery(mover, utensil, attempt)
             except EffortLimit as error:
                 stage, reason = "grasp", f"effort_limit: {error}"
             if stage == "ok":
@@ -367,12 +388,20 @@ def main() -> None:
     parser.add_argument("--media-server", default=DEFAULT_MEDIA_SERVER)
     parser.add_argument("--record", default="/tmp/dish-trials.jsonl")
     parser.add_argument(
+        "--any-reach",
+        dest="in_reach",
+        action="store_false",
+        help="sample the whole tray box, including poses past the reach limit",
+    )
+    parser.add_argument(
         "--kinds",
         default=",".join(KINDS),
         help="comma-separated subset; earlier kinds still consume the seed",
     )
     arguments = parser.parse_args()
-    selected = tuple(part.strip() for part in arguments.kinds.split(",") if part.strip())
+    selected = tuple(
+        part.strip() for part in arguments.kinds.split(",") if part.strip()
+    )
     unknown = [kind for kind in selected if kind not in KINDS]
     if unknown:
         raise SystemExit(f"unknown kind: {', '.join(unknown)}")
@@ -384,10 +413,10 @@ def main() -> None:
         for kind in KINDS:
             if kind not in selected:
                 for _ in range(arguments.trials):
-                    _sample(rng)
+                    _sample(rng, arguments.in_reach)
                 continue
             for index in range(1, arguments.trials + 1):
-                x, y, yaw = _sample(rng)
+                x, y, yaw = _sample(rng, arguments.in_reach)
                 print(
                     f"\n{kind} {index}/{arguments.trials}: "
                     f"pose {x:.3f} {y:.3f} yaw {yaw:.0f}",

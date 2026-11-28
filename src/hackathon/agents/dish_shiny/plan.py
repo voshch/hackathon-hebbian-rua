@@ -9,14 +9,14 @@ import math
 from dataclasses import dataclass
 
 from hackathon.agents.dish_shiny.act import drop_pose, handle_pose
-from hackathon.agents.dish_shiny.config import CUTLERY_THICKNESS
+from hackathon.agents.dish_shiny.config import (
+    CUTLERY_THICKNESS,
+    REACH_MAX_METERS,
+    REACH_MIN_METERS,
+)
 from hackathon.agents.dish_shiny.dish_rack import DEFAULTS, Item, remembered_tool
 from hackathon.agents.dish_shiny.perceive import Utensil
 
-# The plate pinch and the block sort have both completed near 0.31 m.
-# Closer than 0.16 m the wrist cannot point down.
-REACH_MIN_METERS = 0.16
-REACH_MAX_METERS = 0.32
 ORDER = ("spoon", "fork", "teaspoon", "knife", "chopstick", "plate")
 # One retry: the first attempt, then a single repeat, then the next piece.
 MAX_RETRIES = 1

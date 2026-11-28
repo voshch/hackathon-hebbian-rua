@@ -23,6 +23,7 @@ from hackathon.agents.dish_shiny.config import (
     JAW_ACROSS_DEGREES,
     JAW_CENTER_METERS,
     MOVE_SPEED,
+    RETRY_VARIATIONS,
 )
 
 
@@ -79,20 +80,25 @@ def handle_pose(
     z_bottom: float,
     thickness: float,
     handle_yaw_degrees: float,
+    depth: float = CLOSE_INTO_HANDLE,
+    along: float = 0.0,
 ) -> HandlePose:
-    """Grasp the handle center from above.
+    """Grasp the handle from above.
 
     x, y are the handle origin. thickness is the handle height. The tool is
-    shifted so the jaw center, not the tool point, sits on that origin.
+    shifted so the jaw center, not the tool point, sits on the grasp point.
+    depth is how far the tool goes below the top of the handle. along moves the
+    grasp point down the handle, toward the head when positive.
     """
     yaw = jaw_yaw(handle_yaw_degrees)
     radians = math.radians(yaw)
+    handle = math.radians(handle_yaw_degrees)
     top = z_bottom + thickness
     return HandlePose(
-        x=x + JAW_CENTER_METERS * math.cos(radians),
-        y=y + JAW_CENTER_METERS * math.sin(radians),
+        x=x + along * math.cos(handle) + JAW_CENTER_METERS * math.cos(radians),
+        y=y + along * math.sin(handle) + JAW_CENTER_METERS * math.sin(radians),
         hover_z=top + HOVER_CLEARANCE,
-        grasp_z=top - CLOSE_INTO_HANDLE,
+        grasp_z=top - depth,
         jaw_yaw_degrees=yaw,
     )
 
@@ -136,11 +142,18 @@ async def grasp_handle(
     z_bottom: float,
     thickness: float,
     handle_yaw_degrees: float,
+    attempt: int = 0,
 ) -> ActResult:
-    """Open, come down on the handle, and close. Does not choose the next motion."""
-    pose = handle_pose(x, y, z_bottom, thickness, handle_yaw_degrees)
+    """Open, come down on the handle, close, lift, and check it is still held.
+
+    attempt picks the depth and shift from RETRY_VARIATIONS, so a retry is not the
+    same motion. Does not choose the next motion.
+    """
+    depth, along = RETRY_VARIATIONS[min(attempt, len(RETRY_VARIATIONS) - 1)]
+    pose = handle_pose(x, y, z_bottom, thickness, handle_yaw_degrees, depth, along)
     print(
-        f"cutlery grasp at {x:.3f}, {y:.3f} yaw {pose.jaw_yaw_degrees:.0f}",
+        f"cutlery grasp at {x:.3f}, {y:.3f} yaw {pose.jaw_yaw_degrees:.0f} "
+        f"attempt {attempt} depth {depth * 1000:.0f} mm along {along * 1000:.0f} mm",
         flush=True,
     )
     await arm.set_gripper(GRIPPER_OPEN)
@@ -155,9 +168,21 @@ async def grasp_handle(
     print(f"cutlery close: {closed.outcome} {detail}", flush=True)
     if _effort(closed):
         return ActResult(ok=False, reason="effort_limit")
-    if "holding" in detail:
+    if "holding" not in detail:
+        return ActResult(ok=False, reason="not_held")
+    # Lift, then close again. A utensil that slipped out on the way up reads as
+    # not holding here instead of being carried to the caddy empty.
+    lifted = await _move(arm, pose.x, pose.y, pose.hover_z, pose.orientation)
+    if lifted != "ok":
+        return ActResult(ok=False, reason=lifted)
+    again = await arm.set_gripper(GRIPPER_CLOSED, max_joint_speed=CLOSE_SPEED)
+    again_detail = str(getattr(again, "detail", ""))
+    print(f"cutlery verify: {again.outcome} {again_detail}", flush=True)
+    if _effort(again):
+        return ActResult(ok=False, reason="effort_limit")
+    if "holding" in again_detail:
         return ActResult(ok=True, reason="")
-    return ActResult(ok=False, reason="not_held")
+    return ActResult(ok=False, reason="dropped_on_lift")
 
 
 async def place_utensil(arm: object, jaw_yaw_degrees: float) -> ActResult:

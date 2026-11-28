@@ -12,6 +12,7 @@ import argparse
 import asyncio
 import io
 import math
+import os
 import time
 from dataclasses import dataclass
 
@@ -31,6 +32,14 @@ from hebbian_rua.client.station_client import DEFAULT_MEDIA_SERVER, DEFAULT_SERV
 from PIL import Image
 from pydantic import BaseModel
 
+from hackathon.agents.dish_shiny.config import (
+    BOWL_SIDE_MODE,
+    REACH_MARGIN_METERS,
+    REACH_MAX_METERS,
+    REACH_MIN_METERS,
+    SIDE_ANGLES,
+)
+
 # Near slot, between the first two tines. Bays are either side of the divider.
 SLOT = (0.230, -0.162)
 BAY_NEAR = (0.230, -0.166)
@@ -43,6 +52,7 @@ class PinchResult:
 
     outcome: str
     orientation: GraspOrientation | None = None
+    side_degrees: float = 90.0
 
 
 @dataclass(frozen=True)
@@ -78,14 +88,22 @@ class Seen(BaseModel):
 DOWN = GraspOrientation(approach=NamedApproach.down, jaw_yaw_degrees=90.0)
 # The opening and lean that held the plate: jaw open, tipped 15 degrees at the lip.
 GRIPPER_OPEN = 0.8
-TILT_DEGREES = 15.0
+TILT_DEGREES = float(os.environ.get("DISH_TILT_DEGREES", "15"))
 
 
 class EffortLimit(RuntimeError):
     """The arm hit an effort limit. Clearing it leaves the arm holding, so reload."""
 
 
-def tilted(x: float, y: float, degrees: float = TILT_DEGREES) -> GraspOrientation:
+def down(side_degrees: float = 90.0) -> GraspOrientation:
+    """Straight down, jaws closing along the pinch direction. 90 is the +Y face."""
+    yaw = (side_degrees + 180.0) % 360.0 - 180.0
+    return GraspOrientation(approach=NamedApproach.down, jaw_yaw_degrees=yaw)
+
+
+def tilted(
+    x: float, y: float, degrees: float = TILT_DEGREES, yaw: float = 90.0
+) -> GraspOrientation:
     """Tip the head toward the remembered point. Steeper than this slides off it."""
     tilt = math.radians(degrees)
     outward = math.atan2(y, x)
@@ -96,16 +114,55 @@ def tilted(x: float, y: float, degrees: float = TILT_DEGREES) -> GraspOrientatio
             -math.cos(tilt),
         ]
     )
-    return GraspOrientation(approach=approach, jaw_yaw_degrees=90.0)
+    wrapped = (yaw + 180.0) % 360.0 - 180.0
+    return GraspOrientation(approach=approach, jaw_yaw_degrees=wrapped)
+
+
+def rim_tool(
+    x: float, y: float, item: Item, side_degrees: float = 90.0
+) -> tuple[float, float, float]:
+    """Tool 1 cm past the rim face at side_degrees, 6 mm under the rim top.
+
+    side_degrees is the direction from the dish center out to the pinch point, so
+    90 is the +Y face, which is the pinch that held the plate. The jaw yaw is the
+    same angle. Closing under the rim top, not above it, is what held the plate.
+    """
+    top = 0.008 + item.height
+    angle = math.radians(side_degrees)
+    reach = item.radius + 0.010
+    return x + reach * math.cos(angle), y + reach * math.sin(angle), top - 0.006
 
 
 def remembered_tool(item: Item) -> tuple[float, float, float]:
-    """Tool 1 cm past the +Y face, 6 mm under the rim top.
+    """The +Y face pinch at the dish's remembered position."""
+    return rim_tool(item.x, item.y, item, 90.0)
 
-    The plate's rim top is 2.8 cm. Closing there, not above the rim, is what held it.
+
+def choose_side(item: Item, mode: str = BOWL_SIDE_MODE) -> float:
+    """Which rim point to pinch. Only bowls move off the +Y face, and only in auto.
+
+    The side must be reachable at the pick and again at the rack, because the
+    dish stays in the jaws and is not turned on the way. Among the sides that fit
+    the reach band with a margin, the one furthest from both limits wins, and the
+    earlier side in SIDE_ANGLES wins a tie. With none, the +Y face is kept.
     """
-    top = 0.008 + item.height
-    return item.x, item.y + item.radius + 0.010, top - 0.006
+    if item.kind != "bowl" or mode != "auto":
+        return 90.0
+    low = REACH_MIN_METERS + REACH_MARGIN_METERS
+    high = REACH_MAX_METERS - REACH_MARGIN_METERS
+    best: tuple[float, float] | None = None
+    for angle in SIDE_ANGLES:
+        spare = []
+        for x, y in ((item.x, item.y), (item.dest_x, item.dest_y)):
+            tx, ty, _ = rim_tool(x, y, item, angle)
+            distance = math.hypot(tx, ty)
+            spare.append(min(distance - low, high - distance))
+        worst = min(spare)
+        if worst < 0:
+            continue
+        if best is None or worst > best[0] + 1e-9:
+            best = (worst, angle)
+    return best[1] if best else 90.0
 
 
 def table_point(
@@ -306,14 +363,22 @@ async def pinch(
     arm: object, station: StationClient, mover: object, arm_name: str, item: Item
 ) -> PinchResult:
     """Save the dish, go there, then tilt toward that saved point and close."""
-    x, y, low = remembered_tool(item)
-    lean = tilted(x, y)
+    side = choose_side(item)
+    x, y, low = rim_tool(item.x, item.y, item, side)
+    distance = math.hypot(x, y)
+    if not REACH_MIN_METERS <= distance <= REACH_MAX_METERS:
+        print(
+            f"{item.name}: tool {distance:.3f} m from the base, outside reach, skipping",
+            flush=True,
+        )
+        return PinchResult("unreachable", None, side)
+    lean = tilted(x, y, yaw=side)
     print(
-        f"remembered {item.name} at {item.x:.3f}, {item.y:.3f}",
+        f"remembered {item.name} at {item.x:.3f}, {item.y:.3f}, rim side {side:.0f}",
         flush=True,
     )
     await arm.set_gripper(GRIPPER_OPEN)
-    if await move(arm, x, y, 0.08, DOWN, station, mover, arm_name) != "ok":
+    if await move(arm, x, y, 0.08, down(side), station, mover, arm_name) != "ok":
         print(f"could not reach above {item.name}", flush=True)
         return PinchResult("unreachable")
     # Tilt in place. The lean uses the saved point, so the fingertip stays on it.
@@ -333,8 +398,8 @@ async def pinch(
         return PinchResult("missed")
     lifted = await move(arm, x, y, low + 0.06, lean, station, mover, arm_name)
     if lifted != "ok":
-        return PinchResult("lift_failed", lean)
-    return PinchResult("held", lean)
+        return PinchResult("lift_failed", lean, side)
+    return PinchResult("held", lean, side)
 
 
 async def put(
@@ -344,25 +409,16 @@ async def put(
     station: StationClient,
     mover: object,
     arm_name: str,
+    side_degrees: float = 90.0,
 ) -> None:
-    """Carry the dish to the rack and set it down."""
-    parked = Item(
-        item.name,
-        item.kind,
-        item.dest_x,
-        item.dest_y,
-        item.radius,
-        item.height,
-        0.0,
-        0.0,
-    )
-    x, y, low = remembered_tool(parked)
+    """Carry the dish to the rack and set it down, still held on the same rim side."""
+    x, y, low = rim_tool(item.dest_x, item.dest_y, item, side_degrees)
     hover = 0.16 if item.kind == "plate" else low + 0.06
     drop = max(low, 0.10) if item.kind == "plate" else low
     print(f"placing {item.name}", flush=True)
     arrived = await move(arm, x, y, hover, orientation, station, mover, arm_name)
     if arrived != "ok":
-        orientation = tilted(item.dest_x, item.dest_y)
+        orientation = tilted(item.dest_x, item.dest_y, yaw=side_degrees)
         await move(arm, x, y, hover, orientation, station, mover, arm_name)
     await move(arm, x, y, drop, orientation, station, mover, arm_name)
     await arm.set_gripper(GRIPPER_OPEN)
@@ -376,7 +432,15 @@ async def rack(
         pinched = await pinch(arm, station, arm, arm_name, item)
         if pinched.outcome != "held" or pinched.orientation is None:
             continue
-        await put(arm, item, pinched.orientation, station, arm, arm_name)
+        await put(
+            arm,
+            item,
+            pinched.orientation,
+            station,
+            arm,
+            arm_name,
+            pinched.side_degrees,
+        )
     await arm.rehome()
 
 
