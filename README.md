@@ -244,7 +244,7 @@ and start it like the simulator:
 ```
 
 On the host, `--real` recreates the container with `/dev` (serial and video
-devices), `~/.config/rua`, `~/.livekit` and the arm registry passed in (run
+devices), `~/.config/rua` and the arm registry passed in (run
 `rua so101-discover` inside it to check the arm is seen), and the
 container keeps them until `./hk compose down`. Rerun mirrors the arm from the
 station's measured joints (about 10 updates a second) and shows the configured
@@ -254,8 +254,8 @@ cameras. Docker on macOS cannot pass USB devices, so on a Mac run natively:
 The station takes each arm's setup and calibration from a checkout of
 [so101-arm-configs](https://github.com/Hebbian-Robotics/so101-arm-configs),
 `~/.config/so101-setup` unless `SO101_SETUP_DIRECTORY` or
-`HACKATHON_SO101_CONFIG` names another, and LiveKit from `lk cloud auth` or the
-`LIVEKIT_*` keys in `.env`.
+`HACKATHON_SO101_CONFIG` names another. It runs with local cameras only, so it
+needs no LiveKit credentials and serves no phone cameras or LiveKit video.
 
 Without hardware, `--simulate` drives RUA's no-physics stand-in through the
 real profile.

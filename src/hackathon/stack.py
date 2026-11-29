@@ -48,13 +48,15 @@ def station(
     extra: tuple[str, ...] = (),
 ) -> Iterator[subprocess.Popen[bytes]]:
     """`rua serve`, stopped with SIGINT on exit. A work directory means a simulated arm."""
-    command = [rua_executable(), "serve", "--profile", profile]
+    command = [
+        rua_executable(),
+        "serve",
+        "--profile",
+        profile,
+        "--local-only-no-remote-cameras",
+    ]
     if work_directory is not None:
-        command += [
-            "--work-directory",
-            str(work_directory),
-            "--local-only-no-remote-cameras",
-        ]
+        command += ["--work-directory", str(work_directory)]
     command += [
         "--http-address",
         f"{bind}:{http_port}",
