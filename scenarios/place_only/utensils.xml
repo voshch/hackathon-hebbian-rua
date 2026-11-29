@@ -1,0 +1,55 @@
+<mujoco model="place_only_utensils">
+  <!-- Two-part utensils from object_catalog.toml. Local +Z toward tip. -->
+  <worldbody>
+
+    <body name="fork" pos="0.4 0.2 0.1">
+      <freejoint name="fork"/>
+      <geom name="fork_handle" type="box" size="0.00700 0.00700 0.05000"
+            pos="0 0 -0.04000" mass="0.02500"
+            rgba="0.55 0.35 0.18 1" friction="1 0.05 0.005" condim="4"/>
+      <geom name="fork_head" type="box" size="0.01500 0.00050 0.04000"
+            pos="0 0 0.05000" mass="0.01500"
+            rgba="0.75 0.77 0.80 1" friction="1 0.05 0.005" condim="4"/>
+    </body>
+
+    <body name="spoon" pos="0.4 0.24 0.1">
+      <freejoint name="spoon"/>
+      <geom name="spoon_handle" type="box" size="0.00700 0.00700 0.05000"
+            pos="0 0 -0.04000" mass="0.02500"
+            rgba="0.55 0.35 0.18 1" friction="1 0.05 0.005" condim="4"/>
+      <geom name="spoon_head" type="box" size="0.02000 0.00050 0.04000"
+            pos="0 0 0.05000" mass="0.01500"
+            rgba="0.75 0.77 0.80 1" friction="1 0.05 0.005" condim="4"/>
+    </body>
+
+    <body name="teaspoon" pos="0.4 0.28 0.1">
+      <freejoint name="teaspoon"/>
+      <geom name="teaspoon_handle" type="box" size="0.00600 0.00600 0.04000"
+            pos="0 0 -0.03000" mass="0.01500"
+            rgba="0.55 0.35 0.18 1" friction="1 0.05 0.005" condim="4"/>
+      <geom name="teaspoon_head" type="box" size="0.01500 0.00050 0.03000"
+            pos="0 0 0.04000" mass="0.00800"
+            rgba="0.75 0.77 0.80 1" friction="1 0.05 0.005" condim="4"/>
+    </body>
+
+    <body name="knife" pos="0.44 0.2 0.1">
+      <freejoint name="knife"/>
+      <geom name="knife_handle" type="box" size="0.00700 0.00700 0.05500"
+            pos="0 0 -0.04500" mass="0.03000"
+            rgba="0.55 0.35 0.18 1" friction="1 0.05 0.005" condim="4"/>
+      <geom name="knife_head" type="box" size="0.01000 0.00075 0.04500"
+            pos="0 0 0.05500" mass="0.02500"
+            rgba="0.75 0.77 0.80 1" friction="1 0.05 0.005" condim="4"/>
+    </body>
+
+    <body name="dessert_fork" pos="0.44 0.24 0.1">
+      <freejoint name="dessert_fork"/>
+      <geom name="dessert_fork_handle" type="box" size="0.00600 0.00600 0.04250"
+            pos="0 0 -0.03250" mass="0.01800"
+            rgba="0.55 0.35 0.18 1" friction="1 0.05 0.005" condim="4"/>
+      <geom name="dessert_fork_head" type="box" size="0.01250 0.00050 0.03250"
+            pos="0 0 0.04250" mass="0.01000"
+            rgba="0.75 0.77 0.80 1" friction="1 0.05 0.005" condim="4"/>
+    </body>
+  </worldbody>
+</mujoco>

@@ -1,0 +1,53 @@
+description = "Place-only: caddy + utensils; start with fork held via fork_shiny.hold."
+instructions = """
+A black cutlery caddy (pot) sits on the table. After
+`python -m hackathon.agents.fork_shiny.hold`, the fork is already in the jaws —
+do not pick it up or put it down except to place it into the pot/caddy.
+"""
+task = "place_utensil"
+success = "the utensil stands in a caddy compartment, head up, handle down"
+mjcf = "utensils.xml"
+
+# Caddy (guess dims — twin_spec.toml / object_catalog.toml).
+
+[[objects]]
+name = "caddy_base"
+size = [0.156, 0.056, 0.003]
+rgba = [0.12, 0.12, 0.13, 1.0]
+pos = [0.250, -0.080, 0.0015]
+fixed = true
+
+[[objects]]
+name = "caddy_wall_near"
+size = [0.156, 0.003, 0.090]
+rgba = [0.12, 0.12, 0.13, 1.0]
+pos = [0.250, -0.0535, 0.048]
+fixed = true
+
+[[objects]]
+name = "caddy_wall_far"
+size = [0.156, 0.003, 0.090]
+rgba = [0.12, 0.12, 0.13, 1.0]
+pos = [0.250, -0.1065, 0.048]
+fixed = true
+
+[[objects]]
+name = "caddy_wall_front"
+size = [0.003, 0.050, 0.090]
+rgba = [0.12, 0.12, 0.13, 1.0]
+pos = [0.1735, -0.080, 0.048]
+fixed = true
+
+[[objects]]
+name = "caddy_wall_back"
+size = [0.003, 0.050, 0.090]
+rgba = [0.12, 0.12, 0.13, 1.0]
+pos = [0.3265, -0.080, 0.048]
+fixed = true
+
+[[objects]]
+name = "caddy_divider"
+size = [0.003, 0.050, 0.090]
+rgba = [0.12, 0.12, 0.13, 1.0]
+pos = [0.250, -0.080, 0.048]
+fixed = true
