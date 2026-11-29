@@ -13,6 +13,7 @@ from pathlib import Path
 from hebbian_rua.client.contract.station_api import (
     ApproachDirection,
     GraspOrientation,
+    PoseDescription,
     PosePreviewCandidate,
     PoseProjection,
     PreviewPose,
@@ -417,11 +418,14 @@ class Reacher:
         ordered = sorted(near_top, key=distance) + rest
         return [(place(c, best[c][0]), best[c][1]) for c in ordered]
 
-    async def solve(self, goal: Goal) -> Solution | str:
-        """The verified pose for a goal, or why there is none."""
+    async def solve(
+        self, goal: Goal, tool: PoseDescription | None = None
+    ) -> Solution | str:
+        """The verified pose for a goal from the tool pose now, or a given one, or why there is none."""
         started = time.perf_counter()
         self._previews = 0
-        tool = (await self._station.arm(ARM).state()).tool
+        if tool is None:
+            tool = (await self._station.arm(ARM).state()).tool
         if tool is None:
             return "the arm has no tool pose, is it enabled?"
         current = list(tool.position)
