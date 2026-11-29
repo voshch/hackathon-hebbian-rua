@@ -55,7 +55,7 @@ def conditioning(entry: kb.ObjectEntry, grip: kb.GripPoint) -> str:
         f"Locating the {name}: {entry.look.description}",
         f"Grip point: {grip.part}. The jaws go across {grip.across}.",
         *(f"Pitfall: {pitfall}" for pitfall in (*PITFALLS, *grip.pitfalls)),
-        "Do only the instruction below, then call finish.",
+        "Do only one instruction at a time, then call finish.",
     ]
     return "\n".join(lines)
 
@@ -130,11 +130,12 @@ async def locate(
     print("[locate] close gripper fully", flush=True)
     if close is None or not await skills.run(close, station, lease):
         return "the jaws did not close for the camera"
-    context = conditioning(entry, grip)
+    context = f"{conditioning(entry, grip)}\n\n"
     for line in steps(entry, grip):
         print(f"[locate] {line}", flush=True)
-        if not await instruct(f"{context}\n\nInstruction: {line}"):
+        if not await instruct(f"{context}Instruction: {line}"):
             return f"Gemini did not finish '{line}'"
+        context = "Next locating step, same conditioning as above.\n"
     reason = await _verify(entry, grip, station, gemini)
     print(f"[locate] {reason or 'over the grip point'}", flush=True)
     return reason
