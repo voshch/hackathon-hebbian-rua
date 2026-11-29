@@ -6,6 +6,7 @@ import math
 import re
 import time
 import tomllib
+import uuid
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from functools import cache
@@ -20,6 +21,7 @@ from hebbian_rua.client.contract.station_api import (
     ActionSequenceRequest,
     ActionSequenceStep,
     ApproachDirection,
+    CommandRefused,
     GraspOrientation,
     PoseDescription,
     PoseProjection,
@@ -27,6 +29,7 @@ from hebbian_rua.client.contract.station_api import (
     ProgramRejected,
     ProjectedPoseOutcome,
     QuaternionOrientation,
+    StationStreamJointsCommand,
 )
 from hebbian_rua.client.station_client import Lease, LeasedArm, StationClient
 from hebbian_rua.client.station_types import CommandResult
@@ -677,7 +680,166 @@ async def _free(station: StationClient) -> None:
     )
 
 
-async def _contact(station: StationClient, arm: LeasedArm) -> CommandResult | None:
+async def _contact(station: StationClient, lease: Lease) -> CommandResult | None:
+    """Lower straight down until contact, streamed or stepped as contact.mode says."""
+    if knowledge()["contact"]["mode"] == "stream":
+        result = await _stream_contact(station, lease)
+        if result is not None:
+            return result
+        print("  falling back to the stepped descent", flush=True)
+    return await _step_contact(station, lease.arm(ARM))
+
+
+async def _stream_contact(station: StationClient, lease: Lease) -> CommandResult | None:
+    """Stream joint goals down a previewed vertical line and stop on lag, stall, effort or a trip, None when it cannot start."""
+    table = knowledge()["contact"]
+    stream = table["stream"]
+    state = await station.arm(ARM).state()
+    tool = state.tool
+    if tool is None:
+        raise RuntimeError("the arm has no tool pose, is it enabled?")
+    x, y, start = tool.position
+    orientation = _turned(tool, list(tool.position))
+    offset = reach.gap_offset(state.gripper_opening)
+    axis = reach.axis_x(list(tool.quaternion))
+    print(
+        f"  aiming the jaw gap, {abs(offset) * 1000:.0f} mm from the tip, streaming "
+        f"down from ({(x + offset * axis[0]) * 1000:.0f}, "
+        f"{(y + offset * axis[1]) * 1000:.0f}) mm",
+        flush=True,
+    )
+    spacing = stream["column_mm"] / 1000
+    count = int(table["travel_mm"] / stream["column_mm"]) + 1
+    heights = [start - spacing * i for i in range(count)]
+    projections = await reach.Reacher(station, None, "contact")._preview(
+        [([x, y, z], orientation) for z in heights]
+    )
+    column: list[list[float]] = []
+    floor = None
+    for projection in projections:
+        if not reach._within(projection):
+            floor = "the arm cannot go lower holding this orientation"
+            break
+        joints = list(projection.outcome.pose.joints)
+        if (
+            column
+            and max(abs(a - b) for a, b in zip(joints, column[-1], strict=True))
+            > stream["jump_rad"]
+        ):
+            floor = "the solver flips branch below here"
+            break
+        column.append(joints)
+    if len(column) < 2:
+        print(f"  cannot stream down from here: {floor}", flush=True)
+        return None
+    bottom = start - spacing * (len(column) - 1)
+    print(
+        f"  previewed {len(column)} goals down to z={bottom * 1000:.0f} mm"
+        + (f" ({floor})" if floor else ""),
+        flush=True,
+    )
+    operation = uuid.uuid4()
+    answer = await lease.send(
+        ARM,
+        StationStreamJointsCommand(
+            joints=column[0], max_joint_speed=stream["joint_speed"]
+        ),
+        operation_id=operation,
+    )
+    if isinstance(answer, CommandRefused):
+        print(
+            f"  the stream was refused: {answer.reason.value}: {answer.detail}",
+            flush=True,
+        )
+        return None
+    rate = stream["speed_mm_s"] / 1000
+    period = 1 / stream["rate_hz"]
+    lag, stall_speed = stream["lag_mm"] / 1000, stream["stall_fraction"] * rate
+    began = time.monotonic()
+    sequence, why = 0, None
+    baseline: list[list[float]] = []
+    last_z, last_t, stalled_since = start, began, None
+    try:
+        while why is None:
+            elapsed = time.monotonic() - began
+            place = min(elapsed * rate / spacing, len(column) - 1)
+            low = min(int(place), len(column) - 2)
+            share = place - low
+            goal = [
+                a + share * (b - a)
+                for a, b in zip(column[low], column[low + 1], strict=True)
+            ]
+            target = start - place * spacing
+            sequence += 1
+            sent = await lease.update_stream_goal(operation, sequence, goal)
+            if isinstance(sent, CommandRefused):
+                why = f"stream ended ({sent.reason.value})"
+                break
+            now = await station.arm(ARM).state()
+            if now.active_trip is not None or now.mode.value == "faulted":
+                why = f"tripped ({now.active_trip or now.fault})"
+                break
+            if now.tool is None:
+                why = "no tool pose"
+                break
+            z, t = now.tool.position[2], time.monotonic()
+            speed = (last_z - z) / max(t - last_t, 1e-3)
+            last_z, last_t = z, t
+            efforts = [now.measured_joint_efforts[i] for i in stream["effort_joints"]]
+            if elapsed < stream["settle_s"]:
+                baseline.append(efforts)
+            elif z - target > lag:
+                why = f"lag, {(z - target) * 1000:.0f} mm behind the goal"
+            elif (
+                baseline
+                and stream["effort_jump"] > 0
+                and any(
+                    abs(e - sum(b[i] for b in baseline) / len(baseline))
+                    > stream["effort_jump"]
+                    for i, e in enumerate(efforts)
+                )
+            ):
+                why = "effort jump " + ", ".join(
+                    f"{e - sum(b[i] for b in baseline) / len(baseline):+.0f}"
+                    for i, e in enumerate(efforts)
+                )
+            elif place < len(column) - 1 and speed < stall_speed:
+                stalled_since = stalled_since or t
+                if t - stalled_since >= stream["stall_s"]:
+                    why = f"stall, {speed * 1000:.0f} mm/s"
+            else:
+                stalled_since = None
+            if (
+                why is None
+                and place >= len(column) - 1
+                and z - bottom <= table["slack_mm"] / 1000
+            ):
+                why = "end" if floor is None else "limit"
+            await asyncio.sleep(max(0.0, period - (time.monotonic() - t)))
+    finally:
+        result = await station.arm(ARM).stop()
+    end = (await station.arm(ARM).state()).tool
+    z = end.position[2] if end is not None else last_z
+    down = (start - z) * 1000
+    if why == "end":
+        print(
+            f"  no contact after {down:.0f} mm down, at z={z * 1000:.0f} mm", flush=True
+        )
+    elif why == "limit":
+        print(
+            f"  no contact: {floor}, stopped at z={z * 1000:.0f} mm after "
+            f"{down:.0f} mm down",
+            flush=True,
+        )
+    else:
+        print(
+            f"  contact at z={z * 1000:.0f} mm after {down:.0f} mm down ({why})",
+            flush=True,
+        )
+    return result
+
+
+async def _step_contact(station: StationClient, arm: LeasedArm) -> CommandResult | None:
     """Lower straight down in small slow steps until a step stops short, then stop there."""
     table = knowledge()["contact"]
     tool = (await station.arm(ARM).state()).tool
@@ -1076,7 +1238,7 @@ async def run(skill: Skill, station: StationClient, lease: Lease) -> bool:
             joints[3] = _level_flex(state.tool, joints)
         result = await arm.move_to_joints(joints, max_joint_speed=speed)
     elif skill.name == "contact":
-        result = await _contact(station, arm)
+        result = await _contact(station, lease)
     elif skill.name == "learned":
         result = await arm.move_to_joints(list(skill.joints), max_joint_speed=speed)
     elif skill.name == "rehome":
