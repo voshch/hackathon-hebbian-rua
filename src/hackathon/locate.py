@@ -31,30 +31,50 @@ PITFALLS = (
 type Instruct = Callable[[str], Awaitable[bool]]
 
 
+CLEARANCE_MM = 50.0
+
+
 class Check(BaseModel):
     over: bool
     across: bool
+    clearance_mm: float
     reason: str
 
 
-def steps(entry: kb.ObjectEntry, grip: kb.GripPoint) -> list[str]:
+def _above(entry: kb.ObjectEntry, clearance_mm: float) -> str:
+    return (
+        f"the lowest part of the gripper at least {clearance_mm / 10:g} cm above the "
+        f"top of the {entry.name.replace('_', ' ')}"
+    )
+
+
+def steps(
+    entry: kb.ObjectEntry, grip: kb.GripPoint, clearance_mm: float = CLEARANCE_MM
+) -> list[str]:
     """The template lines for this object and grip point, in order."""
+    above = _above(entry, clearance_mm)
     return [
-        f"turn to face the {entry.name.replace('_', ' ')}",
-        f"put {GAP} directly above {grip.part}, {NOT_JAW}",
-        f"turn the jaws perpendicular to {grip.across}",
-        f"put {GAP} directly above {grip.part} again, {NOT_JAW}: the turn moved "
-        "the jaws off it",
+        f"turn to face the {entry.name.replace('_', ' ')}, {above}",
+        f"hover with {GAP} directly above {grip.part}, {NOT_JAW}, {above}",
+        f"turn the jaws perpendicular to {grip.across}, {above}",
+        f"hover with {GAP} directly above {grip.part} again, {NOT_JAW}, {above}: "
+        "the turn moved the jaws off it",
     ]
 
 
-def conditioning(entry: kb.ObjectEntry, grip: kb.GripPoint) -> str:
+def conditioning(
+    entry: kb.ObjectEntry, grip: kb.GripPoint, clearance_mm: float = CLEARANCE_MM
+) -> str:
     """What Gemini needs while locating: the object, the grip point and every pitfall."""
     name = entry.name.replace("_", " ")
+    clearance = (
+        f"Keep {_above(entry, clearance_mm)} the whole time while locating, never "
+        "lower: the descent comes later."
+    )
     lines = [
         f"Locating the {name}: {entry.look.description}",
         f"Grip point: {grip.part}. The jaws go across {grip.across}.",
-        *(f"Pitfall: {pitfall}" for pitfall in (*PITFALLS, *grip.pitfalls)),
+        *(f"Pitfall: {pitfall}" for pitfall in (clearance, *PITFALLS, *grip.pitfalls)),
         "Do only one instruction at a time, then call finish.",
     ]
     return "\n".join(lines)
@@ -64,7 +84,9 @@ async def _verify(
     entry: kb.ObjectEntry,
     grip: kb.GripPoint,
     station: StationClient,
+    lease: Lease,
     gemini: Gemini,
+    clearance_mm: float,
 ) -> str:
     names = [name for name in await station.camera_names() if name.endswith("wrist")]
     answer = (
@@ -93,7 +115,9 @@ async def _verify(
         f"straight above {grip.part} of the {entry.name.replace('_', ' ')}, with the "
         f"jaws across {grip.across}. Judge the gap center, not the fixed jaw or any "
         "other part of the gripper. over: whether the gap center is above that "
-        "point. across: whether the jaws are across it. "
+        "point. across: whether the jaws are across it. clearance_mm: your "
+        "estimate of the gap in mm between the lowest part of the gripper and the "
+        f"top of the {entry.name.replace('_', ' ')}. "
         "reason: what is off, empty when both hold."
     )
     response = await gemini.generate(
@@ -109,6 +133,19 @@ async def _verify(
     if not isinstance(response.parsed, Check):
         return f"the check gave no answer: {response.text}"
     check = response.parsed
+    gap = check.clearance_mm
+    if entry.height_mm is not None and arm.tool is not None:
+        gap = arm.tool.position[2] * 1000 - entry.height_mm
+    if gap < clearance_mm:
+        rise = math.ceil(clearance_mm - gap)
+        up = skills.match(f"up {rise}mm")
+        print(
+            f"[locate] {gap:.0f} mm above the {entry.name.replace('_', ' ')}, raising "
+            f"{rise} mm to keep {clearance_mm:.0f} mm",
+            flush=True,
+        )
+        if up is None or not await skills.run(up, station, lease):
+            return f"could not rise to {clearance_mm:.0f} mm above the object"
     if check.over and check.across:
         return ""
     return check.reason or "the gripper is not over the grip point and across it"
@@ -121,8 +158,9 @@ async def locate(
     lease: Lease,
     instruct: Instruct,
     gemini: Gemini,
+    clearance_mm: float = CLEARANCE_MM,
 ) -> str:
-    """Put the tool over the grip point with the jaws across the part. Empty when there, else why not.
+    """Put the tool over the grip point with the jaws across the part, clearance_mm above the object. Empty when there, else why not.
 
     instruct runs one line through Gemini with the robot tools, True when Gemini called finish.
     """
@@ -130,12 +168,12 @@ async def locate(
     print("[locate] close gripper fully", flush=True)
     if close is None or not await skills.run(close, station, lease):
         return "the jaws did not close for the camera"
-    context = f"{conditioning(entry, grip)}\n\n"
-    for line in steps(entry, grip):
+    context = f"{conditioning(entry, grip, clearance_mm)}\n\n"
+    for line in steps(entry, grip, clearance_mm):
         print(f"[locate] {line}", flush=True)
         if not await instruct(f"{context}Instruction: {line}"):
             return f"Gemini did not finish '{line}'"
         context = "Next locating step, same conditioning as above.\n"
-    reason = await _verify(entry, grip, station, gemini)
+    reason = await _verify(entry, grip, station, lease, gemini, clearance_mm)
     print(f"[locate] {reason or 'over the grip point'}", flush=True)
     return reason

@@ -73,24 +73,6 @@
         "all the way up"
       ],
       "replay": [],
-      "grips": [
-        {
-          "id": "neck",
-          "part": "the part where the fork handle meets the metal",
-          "across": "the handle",
-          "opening": 0.25,
-          "steps": [
-            "open gripper to 25%",
-            "down until contact",
-            "up 10mm",
-            "close gripper fully",
-            "up 10cm",
-            "tilt up"
-          ],
-          "pitfalls": [],
-          "kept": 3
-        }
-      ],
       "source": "real",
       "recorded": "2026-11-29T05:45:56",
       "kept": 3
@@ -98,5 +80,17 @@
   },
   "notes": [],
   "pick": [],
-  "place": {}
+  "place": {},
+  "contacts": [
+    {
+      "id": "neck",
+      "part": "the part where the fork handle meets the metal",
+      "across": "the handle",
+      "opening": 0.25,
+      "steps": [],
+      "pitfalls": [],
+      "kept": 3
+    }
+  ],
+  "default_contact": "neck"
 }

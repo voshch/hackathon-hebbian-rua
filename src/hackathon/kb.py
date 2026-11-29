@@ -45,7 +45,10 @@ class GripPoint(BaseModel):
     part: str = Field(description="the place on the object to hover over")
     across: str = Field(description="what the jaws turn perpendicular to")
     opening: float
-    steps: list[str] = Field(description="skill lines after locating, no Gemini")
+    steps: list[str] = Field(
+        default_factory=list,
+        description="skill lines after locating that override the general pick, empty for the general ones",
+    )
     pitfalls: list[str] = Field(default_factory=list)
     kept: int = 1
 
@@ -104,6 +107,9 @@ class ObjectEntry(BaseModel):
     notes: list[str] = Field(default_factory=list)
     pick: list[Solution] = Field(default_factory=list)
     place: dict[str, list[Solution]] = Field(default_factory=dict)
+    contacts: list[GripPoint] = Field(default_factory=list)
+    default_contact: str = ""
+    height_mm: float | None = None
 
     @model_validator(mode="before")
     @classmethod
@@ -258,6 +264,22 @@ def _grip_ids(raw: dict[str, Any]) -> dict[str, Any]:
     return {**raw, "tasks": tasks}
 
 
+def _contacts(raw: dict[str, Any]) -> dict[str, Any]:
+    """Grip points kept under tasks become the object's contact points, the first one the default."""
+    contacts = list(raw.get("contacts") or [])
+    if not contacts:
+        for task in (raw.get("tasks") or {}).values():
+            contacts += [
+                grip
+                for grip in task.get("grips") or []
+                if grip.get("id") not in {item.get("id") for item in contacts}
+            ]
+    default = raw.get("default_contact") or (
+        contacts[0].get("id", "") if contacts else ""
+    )
+    return {**raw, "contacts": contacts, "default_contact": default}
+
+
 def _task_keys(raw: dict[str, Any]) -> dict[str, Any]:
     """Task keys without the object's own name: "pick up the fork" and "pick" meet."""
     name = raw.get("name", "")
@@ -271,6 +293,7 @@ MIGRATIONS: list[Callable[[dict[str, Any]], dict[str, Any]]] = [
     _from_v1,
     _from_replay,
     _grip_ids,
+    _contacts,
     _task_keys,
 ]
 
@@ -340,6 +363,34 @@ def find_task(text: str) -> tuple[ObjectEntry, str, str] | None:
     return None
 
 
+def find_pick(text: str) -> tuple[ObjectEntry, str] | None:
+    """A known object with contact points and the contact point a pick line asks for: "pick up the fork at the neck" -> (fork, neck)."""
+    head, at, contact = text.partition(" at ")
+    asked = head if at else text
+    for entry in mentioned(asked):
+        wanted = task_key(asked, entry.name)
+        if entry.contacts and (wanted == "pick" or wanted.startswith("pick_")):
+            return entry, contact.strip()
+    return None
+
+
+def contact_for(entry: ObjectEntry, contact: str = "") -> GripPoint | None:
+    """The contact point a name asks for, by id or by the words of its part; the object's default without one."""
+    if not contact:
+        return next(
+            (item for item in entry.contacts if item.id == entry.default_contact),
+            max(entry.contacts, key=lambda item: item.kept, default=None),
+        )
+    words = [word for word in key(contact).split("_") if word not in FILLER]
+    for item in entry.contacts:
+        if item.id == "_".join(words) or item.id in words:
+            return item
+    for item in entry.contacts:
+        if words and all(word in key(item.part).split("_") for word in words):
+            return item
+    return None
+
+
 def grip_for(conditioning: Conditioning, contact: str = "") -> GripPoint | None:
     """The grip point a contact point names, by id or by the words of its part; the best one without a contact point."""
     if not contact:
@@ -398,6 +449,13 @@ def render_task(entry: ObjectEntry, conditioning: Conditioning) -> str:
 def render(entry: ObjectEntry) -> str:
     """What the knowledge base knows about an object, for a model's context."""
     lines = [f"The {entry.name}: {entry.look.description}"]
+    for item in entry.contacts:
+        default = " (default)" if item.id == entry.default_contact else ""
+        lines.append(
+            f"Contact point {item.id}{default}: {item.part}, jaws across {item.across}, "
+            f"open to {item.opening:.2f}, worked {item.kept}x"
+            + "".join(f". Pitfall: {pitfall}" for pitfall in item.pitfalls)
+        )
     lines.extend(render_task(entry, item) for item in entry.tasks.values())
     lines.extend(f"Note: {note}" for note in entry.notes)
     return "\n".join(lines)

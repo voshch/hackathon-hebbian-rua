@@ -1,0 +1,9 @@
+approach_mm = 50
+steps = [
+  "open gripper to {opening}%",
+  "down until contact",
+  "up 10mm",
+  "close gripper fully",
+  "up 10cm",
+  "tilt up",
+]
