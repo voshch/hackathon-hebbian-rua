@@ -76,7 +76,7 @@ effort_joints = [1, 2, 3]
 effort_jump = 15
 
 [reset]
-joints = [0.0, -0.1411, -0.0682, 1.6056, 1.6194]
+joints = [0.0, -0.1411, -0.0682, 1.6056, -1.5222]
 gripper = 0.0
 
 [[skills]]
