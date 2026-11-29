@@ -616,6 +616,7 @@ async def run(skill: Skill, station: StationClient, lease: Lease) -> bool:
     before = list((await station.arm(ARM).state()).measured_joints)
     target: list[float] | None = None
     if skill.name == "reset":
+        await arm.set_gripper(0.0)
         position, orientation = await reset_pose(station)
         target = position
         result = await arm.move_to_pose(position, orientation, max_joint_speed=speed)
@@ -914,6 +915,8 @@ async def perform(
         )
         _last = (key, phrase(task), learned.get("table"))
         _recent[key] = phrase(task)
+        if parsed_skill is not None and parsed_skill.name == "reset":
+            await lease.arm(ARM).set_gripper(0.0)
         await run(Skill("learned", joints=tuple(learned["joints"])), station, lease)
         return False
     skill = match(task)
