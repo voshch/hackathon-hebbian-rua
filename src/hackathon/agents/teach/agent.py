@@ -49,6 +49,7 @@ class Distilled(BaseModel):
     approach: str
     grip: str
     part: str
+    part_id: str
     across: str
     checklist: list[str]
     pitfalls: list[str]
@@ -279,7 +280,9 @@ class Teach(Simple):
             "small corrections into those steps instead of listing them. pitfalls: "
             "what went wrong or nearly did, e.g. a grasp height that held poorly. part: "
             "the place on the object to hover over before descending, phrased like "
-            "'the part where the handle meets the metal'. across: what the jaws turn "
+            "'the part where the handle meets the metal'. part_id: a one or two word "
+            "lowercase name for that part, e.g. neck, rim, handle. across: what the "
+            "jaws turn "
             "perpendicular to, e.g. 'the handle'."
         )
         response = await self.context.gemini.generate(
@@ -324,11 +327,15 @@ class Teach(Simple):
         grips = list(previous.grips) if previous else []
         if steps:
             same = [
-                grip for grip in grips if grip.part.lower() == distilled.part.lower()
+                grip
+                for grip in grips
+                if grip.id == kb.key(distilled.part_id)
+                or grip.part.lower() == distilled.part.lower()
             ]
             grips = [grip for grip in grips if grip not in same]
             grips.append(
                 kb.GripPoint(
+                    id=kb.key(distilled.part_id),
                     part=distilled.part,
                     across=distilled.across,
                     opening=max(pose.gripper for pose in poses),

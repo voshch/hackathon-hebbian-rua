@@ -239,6 +239,9 @@ def _from_replay(raw: dict[str, Any]) -> dict[str, Any]:
     return {**raw, "tasks": tasks}
 
 
+FILLER = {"the", "a", "an", "part", "where", "of", "on", "at", "its", "side"}
+
+
 def _grip_ids(raw: dict[str, Any]) -> dict[str, Any]:
     """Every grip point gets a short stable id, from its part when it has none."""
     tasks = {}
@@ -247,7 +250,8 @@ def _grip_ids(raw: dict[str, Any]) -> dict[str, Any]:
         for number, grip in enumerate(task.get("grips") or [], 1):
             if not grip.get("id"):
                 part = grip.get("part", "").lower()
-                named = "neck" if "meets the metal" in part else key(part)[:24]
+                words = [word for word in key(part).split("_") if word not in FILLER]
+                named = "neck" if "meets the metal" in part else "_".join(words[:2])
                 grip = {**grip, "id": named or f"grip_{number}"}
             grips.append(grip)
         tasks[name] = {**task, "grips": grips} if grips else task
