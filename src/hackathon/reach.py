@@ -635,11 +635,20 @@ class Reacher:
                 return await self.solve(
                     Goal(goal.look, (), "highest", goal.tilt, goal.yaw, goal.floor)
                 )
-        for position, chosen in candidates[:5]:
-            orientation = self._orientation(
-                goal, position, chosen, list(tool.quaternion)
+        tried = [
+            (
+                position,
+                chosen,
+                self._orientation(goal, position, chosen, list(tool.quaternion)),
             )
-            [projection] = await self._preview([(position, orientation)])
+            for position, chosen in candidates[:5]
+        ]
+        projections = await self._preview(
+            [(position, orientation) for position, _, orientation in tried]
+        )
+        for (position, chosen, orientation), projection in zip(
+            tried, projections, strict=True
+        ):
             if not _within(projection):
                 continue
             aimed = await self._aim(position, orientation, projection, offset)
