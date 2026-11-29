@@ -63,3 +63,28 @@ phrases = ["rehome", "home", "go home", "rest", "park", "rest pose"]
 [[skills]]
 name = "where"
 phrases = ["where", "where are you", "pose", "position", "status"]
+
+[reach]
+words = ["move", "go", "get", "the", "arm", "tool", "gripper", "camera", "as", "and", "then", "please", "to", "possible", "can", "you", "a", "it", "position", "pose", "way", "with", "while", "be", "is", "your", "yourself", "at", "point", "reach", "stretch", "extend", "straight"]
+intense = ["fully", "max", "maximum", "maximally", "possible", "far", "all", "most", "extreme", "completely", "entirely"]
+look = ["look", "looking", "aim", "aiming", "face", "facing", "pointing", "view", "see"]
+superlatives = { highest = "highest", top = "highest", lowest = "lowest", bottom = "lowest", farthest = "", furthest = "", farther = "", further = "" }
+
+[reach.directions]
+up = "highest"
+raise = "highest"
+lift = "highest"
+upward = "highest"
+upwards = "highest"
+high = "highest"
+down = "lowest"
+low = "lowest"
+forward = "farthest_forward"
+forwards = "farthest_forward"
+out = "farthest_forward"
+ahead = "farthest_forward"
+back = "nearest_back"
+backward = "nearest_back"
+backwards = "nearest_back"
+left = "farthest_left"
+right = "farthest_right"

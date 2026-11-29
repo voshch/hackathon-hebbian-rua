@@ -9,6 +9,7 @@ from hebbian_rua.client.llm.gemini import GeminiRobotTools
 from hebbian_rua.client.llm.robot_tools import CallWrapper
 from hebbian_rua.client.llm.types import RobotToolCall, RobotToolResult
 
+from hackathon import reach
 from hackathon.agent import Agent, Context
 from hackathon.rehearse import ARM
 from hackathon.spinner import activity
@@ -28,31 +29,45 @@ INSTRUCTIONS = (
     "where the arm went and an alternative to try; a stopped_short move's completion "
     "detail gives how far short it stopped and where the tool rests, usually against "
     "the table or an object (compare with surface_guard). Check the images, then aim "
-    "the next target where it can be reached; do not repeat it. When the instruction "
+    "the next target where it can be reached; do not repeat it. Leave inverse "
+    "kinematics to reach: whenever the goal is an intent such as looking down, going "
+    "as high or as far as possible, or hovering straight above a point, call reach "
+    "instead of guessing targets with action_sequence. A completed reach is final: "
+    "do not re-check it with preview_pose. When the instruction "
     "is done, impossible or unclear, call finish alone with a short outcome for the "
     "user. Robot context: "
 )
 
 FINISH = RobotToolSpec(
     name="finish",
-    description="End the current instruction and report its outcome. Call alone.",
+    description=(
+        "End the current instruction and report its outcome. Call alone. Set remember "
+        "true only when the instruction named an absolute arm pose that ends the same "
+        "from any start (fully up, look over the rack) and the arm now holds it; "
+        "false for relative moves, gripper actions and object-dependent tasks."
+    ),
     parameters_schema={
         "type": "object",
-        "properties": {"reason": {"type": "string"}},
+        "properties": {"reason": {"type": "string"}, "remember": {"type": "boolean"}},
         "required": ["reason"],
         "additionalProperties": False,
     },
 )
 
 
+SOLO = {FINISH.name, reach.SPEC.name}
+
+
 class FinishingRobotTools(RobotTools):
-    """RUA's robot tools plus finish, which ends an instruction."""
+    """RUA's robot tools plus finish, which ends an instruction, and our reach."""
 
     finish_reason: str | None = None
+    finish_remember = False
+    reacher: reach.Reacher
 
     @property
     def tools(self) -> list[RobotToolSpec]:
-        return [*super().tools, FINISH]
+        return [*super().tools, reach.SPEC, FINISH]
 
     async def execute(
         self,
@@ -62,7 +77,7 @@ class FinishingRobotTools(RobotTools):
         expected_revision: int | None = None,
         expected_revisions: Mapping[str, int] | None = None,
     ) -> list[RobotToolResult]:
-        if not any(call.name == FINISH.name for call in calls):
+        if not any(call.name in SOLO for call in calls):
             return await super().execute(
                 calls,
                 wrap,
@@ -70,15 +85,21 @@ class FinishingRobotTools(RobotTools):
                 expected_revisions=expected_revisions,
             )
         arguments = calls[0].arguments
+        if len(calls) == 1 and calls[0].name == reach.SPEC.name:
+            ok, data = await self.reacher.reach(
+                arguments if isinstance(arguments, dict) else {}
+            )
+            return [RobotToolResult(calls[0], json.dumps(data), not ok, data=data)]
         if len(calls) != 1 or not (
             isinstance(arguments, dict) and isinstance(arguments.get("reason"), str)
         ):
-            error = "Call finish alone with a reason, this batch was not executed."
+            error = "Call finish or reach alone, this batch was not executed."
             return [
                 RobotToolResult(call, error, is_error=True, data=error)
                 for call in calls
             ]
         self.finish_reason = arguments["reason"]
+        self.finish_remember = arguments.get("remember") is True
         finished = {"finished": True}
         return [RobotToolResult(calls[0], json.dumps(finished), False, data=finished)]
 
@@ -147,6 +168,11 @@ class Simple(Agent):
             robot = FinishingRobotTools(
                 self.context.station, self.context.lease, ARM, cameras
             )
+            label = "real" if self.context.scenario is None else "sim"
+            robot.reacher = reach.Reacher(
+                self.context.station, self.context.lease, label
+            )
+            robot.reacher.prewarm()
             tools = GeminiRobotTools(robot)
             config = types.GenerateContentConfig(
                 system_instruction=INSTRUCTIONS + json.dumps(await robot.context()),
@@ -189,6 +215,7 @@ class Simple(Agent):
     async def solve(self, task: str) -> None:
         robot, tools, config = await self._connect()
         robot.finish_reason = None
+        robot.finish_remember = False
         self._history.append(
             types.Content(role="user", parts=[types.Part.from_text(text=task)])
         )
@@ -205,6 +232,7 @@ class Simple(Agent):
             self._show(task, turn.results)
             if robot.finish_reason is not None:
                 print(f"finished: {robot.finish_reason}", flush=True)
+                self.remember = robot.finish_remember
                 return
             if not turn.results:
                 print(response.text or "Gemini stopped without a word", flush=True)

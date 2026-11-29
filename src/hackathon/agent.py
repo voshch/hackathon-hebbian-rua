@@ -14,6 +14,7 @@ from collections.abc import Coroutine
 from contextlib import AsyncExitStack
 from dataclasses import dataclass
 from datetime import datetime
+from functools import partial
 from pathlib import Path
 
 from google.genai import errors
@@ -47,6 +48,7 @@ class Agent(ABC):
 
     model = DEFAULT_MODEL
     cameras: tuple[str, ...] = ()
+    remember = False
 
     def __init__(self, context: Context) -> None:
         self.context = context
@@ -184,6 +186,13 @@ class Piped:
         self._lines.interrupt()
 
 
+async def _solve(instance: Agent, task: str) -> bool:
+    """Run the agent on a line, True when it reports a named target worth remembering."""
+    instance.remember = False
+    await instance.solve(task)
+    return instance.remember
+
+
 async def _converse(
     instance: Agent, lease: Lease, default: str, simulated: bool
 ) -> None:
@@ -214,11 +223,14 @@ async def _converse(
             task = line.strip() or default
             if not task:
                 continue
-            skill = skills.match(task)
             running = asyncio.create_task(
-                instance.solve(task)
-                if skill is None
-                else skills.run(skill, instance.context.station, lease)
+                skills.perform(
+                    task,
+                    instance.context.station,
+                    lease,
+                    "sim" if simulated else "real",
+                    partial(_solve, instance),
+                )
             )
             try:
                 async with spinning():
@@ -233,7 +245,12 @@ async def _converse(
                 print(f"Gemini: {error.code} {error.message}", flush=True)
             elif error is not None:
                 traceback.print_exception(error)
-            if simulated and skill is None:
+            agent_ran = (
+                running.cancelled()
+                or running.exception() is not None
+                or running.result()
+            )
+            if simulated and agent_ran:
                 _check()
     finally:
         loop.remove_signal_handler(signal.SIGINT)
@@ -282,10 +299,13 @@ async def _run(
                 await _converse(instance, lease, task, scenario is not None)
             else:
                 async with spinning():
-                    if (skill := skills.match(task)) is not None:
-                        await skills.run(skill, station, lease)
-                    else:
-                        await instance.solve(task)
+                    await skills.perform(
+                        task,
+                        station,
+                        lease,
+                        "real" if scenario is None else "sim",
+                        partial(_solve, instance),
+                    )
         except errors.APIError as error:
             raise RuntimeError(f"Gemini: {error.code} {error.message}") from error
         finally:
