@@ -25,6 +25,7 @@ from hackathon.rehearse import ARM
 
 KNOWLEDGE = Path(__file__).with_name("skills.toml")
 JOINTS = ("pan", "lift", "elbow", "wrist", "roll")
+RELATIVE = {"jog", "joint", "gripper", "upright", "level"}
 
 
 @cache
@@ -575,6 +576,13 @@ async def perform(
         forget(key, words[1:])
         return False
     learned = _learned().get(key, {}).get(phrase(task))
+    parsed_skill = match(task)
+    if (
+        learned is not None
+        and parsed_skill is not None
+        and parsed_skill.name in RELATIVE
+    ):
+        learned = None
     if learned is not None:
         print(
             f'[1 cache] "{phrase(task)}" learned from {learned["source"]} at '
