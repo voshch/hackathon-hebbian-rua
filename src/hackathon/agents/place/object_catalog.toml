@@ -1,0 +1,102 @@
+# Object catalog for place_only utensil insert. All geometry/mass tagged guess.
+
+[defaults]
+settle_wait_s = 0.8  # guess
+carry_speed = 0.35   # guess — slower than dish put (0.8)
+
+[caddy]
+inner_length_cm = 15.0  # guess
+inner_width_cm = 5.0    # guess
+depth_cm = 9.0          # guess
+divider_thickness_cm = 0.3  # guess
+compartment_length_cm = 7.35  # guess
+compartment_width_cm = 5.0    # guess
+wall_clearance_mm = 5.0       # head must fit width minus this
+
+# --- cutlery (place = insert_handle_first) ---
+
+[fork]
+place = "insert_handle_first"
+skill = "insert_utensil_handle_first"
+total_length_cm = 18.0      # guess
+handle_length_cm = 10.0     # guess
+handle_width_cm = 1.4       # guess
+head_width_cm = 3.0         # guess
+head_thickness_mm = 1.0     # guess
+handle_mass_g = 25.0        # guess
+head_mass_g = 15.0          # guess
+pinch_from_tip_cm = 5.0     # guess — neck just below ferrule / on tine side of balance
+settle_wait_s = 0.8         # guess
+carry_speed = 0.35          # guess
+
+[spoon]
+place = "insert_handle_first"
+skill = "insert_utensil_handle_first"
+total_length_cm = 18.0      # guess
+handle_length_cm = 10.0     # guess
+handle_width_cm = 1.4       # guess
+head_width_cm = 4.0         # guess
+head_thickness_mm = 1.0     # guess
+handle_mass_g = 25.0        # guess
+head_mass_g = 15.0          # guess
+pinch_from_tip_cm = 5.0     # guess
+settle_wait_s = 0.8         # guess
+carry_speed = 0.35          # guess
+
+[teaspoon]
+place = "insert_handle_first"
+skill = "insert_utensil_handle_first"
+total_length_cm = 14.0      # guess
+handle_length_cm = 8.0      # guess
+handle_width_cm = 1.2       # guess
+head_width_cm = 3.0         # guess
+head_thickness_mm = 1.0     # guess
+handle_mass_g = 15.0        # guess
+head_mass_g = 8.0           # guess
+pinch_from_tip_cm = 4.0     # guess
+settle_wait_s = 0.8         # guess
+carry_speed = 0.35          # guess
+
+[knife]
+place = "insert_handle_first"
+skill = "insert_utensil_handle_first"
+total_length_cm = 20.0      # guess
+handle_length_cm = 11.0     # guess
+handle_width_cm = 1.4       # guess
+head_width_cm = 2.0         # guess
+head_thickness_mm = 1.5     # guess
+handle_mass_g = 30.0        # guess
+head_mass_g = 25.0          # guess
+pinch_from_tip_cm = 6.0     # guess
+settle_wait_s = 0.9         # guess
+carry_speed = 0.30          # guess
+
+# Stub only — no skill yet.
+[chopstick]
+place = "insert_stick_handle_first"
+skill = "insert_stick_handle_first"
+total_length_cm = 22.0      # guess
+handle_length_cm = 22.0     # guess
+handle_width_cm = 0.6       # guess
+head_width_cm = 0.6         # guess
+head_thickness_mm = 6.0     # guess
+handle_mass_g = 8.0         # guess
+head_mass_g = 0.0           # guess
+pinch_from_tip_cm = 8.0     # guess
+settle_wait_s = 0.8         # guess
+carry_speed = 0.35          # guess
+
+# Data-driven proof entry (step 8): no code change required.
+[dessert_fork]
+place = "insert_handle_first"
+skill = "insert_utensil_handle_first"
+total_length_cm = 15.0      # guess
+handle_length_cm = 8.5      # guess
+handle_width_cm = 1.2       # guess
+head_width_cm = 2.5         # guess
+head_thickness_mm = 1.0     # guess
+handle_mass_g = 18.0        # guess
+head_mass_g = 10.0          # guess
+pinch_from_tip_cm = 4.5     # guess
+settle_wait_s = 0.8         # guess
+carry_speed = 0.35          # guess
