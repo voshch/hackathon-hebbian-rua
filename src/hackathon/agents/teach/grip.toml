@@ -1,0 +1,8 @@
+[hold]
+rate_hz = 20
+steady_opening = 0.005
+steady_samples = 3
+hold_seconds = 0.3
+timeout_seconds = 2.0
+# percent of rated load, 0 = do not check effort
+min_effort_percent = 5.0

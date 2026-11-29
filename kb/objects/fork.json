@@ -61,9 +61,6 @@
           "gripper": 0.09
         }
       ],
-      "source": "real",
-      "recorded": "2026-11-29T05:45:56",
-      "kept": 2,
       "lines": [
         "close gripper",
         "turn to face the fork",
@@ -76,8 +73,10 @@
         "close gripper fully",
         "all the way up"
       ],
+      "replay": [],
       "grips": [
         {
+          "id": "neck",
           "part": "the part where the fork handle meets the metal",
           "across": "the handle",
           "opening": 0.25,
@@ -86,16 +85,21 @@
             "down until contact",
             "up 10mm",
             "close gripper fully",
-            "all the way up"
+            "up 10cm",
+            "tilt up"
           ],
           "pitfalls": [
             "Stop the descent at 20 mm above the table, lower (15 mm) is too far."
           ],
-          "kept": 2,
-          "id": "neck"
+          "kept": 3
         }
-      ]
+      ],
+      "source": "real",
+      "recorded": "2026-11-29T05:45:56",
+      "kept": 3
     }
   },
-  "notes": []
+  "notes": [],
+  "pick": [],
+  "place": {}
 }

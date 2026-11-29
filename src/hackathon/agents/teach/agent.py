@@ -1,8 +1,12 @@
 """Teach by doing: keep what worked as conditioning per object and task, from one shot or guided steps."""
 
+import asyncio
 import json
+import time
+import tomllib
 from collections.abc import Awaitable, Callable
 from datetime import datetime
+from pathlib import Path
 from typing import Any
 
 from google.genai import types
@@ -39,6 +43,18 @@ The arm is recorded the whole time: every rest point of the tool and gripper."""
 
 HELD_OPENING = 0.03
 LIVE = {"contact"}
+GRIP = Path(__file__).with_name("grip.toml")
+GRIPPER_JOINT = 5
+
+
+def _closes(skill: skills.Skill | None) -> bool:
+    if skill is None:
+        return False
+    if skill.name == "gripper":
+        return skill.value <= 0.05
+    return skill.name == "gripper_step" and skill.value < 0
+
+
 TRANSCRIPT_LINES = 40
 TRANSCRIPT_CHARACTERS = 300
 
@@ -141,7 +157,7 @@ class Teach(Simple):
         chunks: list[tuple[bool, list[str]]] = []
         for line in grip.steps:
             skill = skills.match(line)
-            live = skill is not None and skill.name in LIVE
+            live = (skill is not None and skill.name in LIVE) or _closes(skill)
             if live or not chunks or chunks[-1][0]:
                 chunks.append((live, [line]))
             else:
@@ -153,6 +169,8 @@ class Teach(Simple):
                 print(f"live: {chunk[0]}", flush=True)
                 if not await skills.run(skill, station, self.context.lease):
                     return f"'{chunk[0]}' did not complete"
+                if _closes(skill) and (reason := await self._hold()):
+                    return reason
                 continue
             try:
                 request = await skills.sequence(chunk, station, key)
@@ -175,6 +193,42 @@ class Teach(Simple):
         if any("close" in line for line in grip.steps) and opening < HELD_OPENING:
             return f"the jaws closed on nothing ({opening:.2f})"
         return ""
+
+    async def _hold(self) -> str:
+        """Wait until a close holds: the opening steady and, when the station reports it, the gripper effort up. Empty when it holds."""
+        hold = tomllib.loads(GRIP.read_text())["hold"]
+        arm = self.context.station.arm(ARM)
+        openings: list[float] = []
+        since: float | None = None
+        start = time.monotonic()
+        while time.monotonic() - start < hold["timeout_seconds"]:
+            state = await arm.state()
+            opening = state.gripper_opening or 0.0
+            openings.append(opening)
+            efforts = state.measured_joint_efforts
+            effort = efforts[GRIPPER_JOINT] if len(efforts) > GRIPPER_JOINT else None
+            recent = openings[-hold["steady_samples"] :]
+            steady = (
+                len(recent) == hold["steady_samples"]
+                and max(recent) - min(recent) < hold["steady_opening"]
+            )
+            strong = (
+                effort is None
+                or not hold["min_effort_percent"]
+                or abs(effort) >= hold["min_effort_percent"]
+            )
+            now = time.monotonic()
+            if steady and strong:
+                since = since or now
+                if now - since >= hold["hold_seconds"]:
+                    shown = "n/a" if effort is None else f"{effort:.0f}"
+                    print(f"grip holding at {opening:.2f}, effort {shown}", flush=True)
+                    return ""
+            else:
+                since = None
+            await asyncio.sleep(1 / hold["rate_hz"])
+        print("grip did not tighten", flush=True)
+        return "the grip did not tighten"
 
     async def _pick(
         self, task: str, entry: kb.ObjectEntry, name: str, contact: str
