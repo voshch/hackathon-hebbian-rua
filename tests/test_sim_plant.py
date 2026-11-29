@@ -96,3 +96,28 @@ def test_unpowered_steps_rest_where_the_arm_is() -> None:
             )
         )
     assert state.positions == pytest.approx(REST_POSE, abs=0.02)
+
+
+def test_closed_gripper_brings_the_jaw_tips_together() -> None:
+    import mujoco
+    import numpy as np
+
+    simulator = Simulator()
+    state = simulator.state()
+    for _ in range(50):
+        state = simulator.advance(
+            SimStep(
+                positions=state.positions, gripper_angle=0.0, seconds=0.02, powered=True
+            )
+        )
+    model, data = simulator.model, simulator.data
+    gap = mujoco.mj_geomDistance(
+        model,
+        data,
+        model.geom("fixed_jaw_sph_tip1").id,
+        model.geom("moving_jaw_sph_tip1").id,
+        0.1,
+        np.zeros(6),
+    )
+    assert gap < 0.005
+    assert state.gripper_angle == pytest.approx(0.0, abs=0.02)

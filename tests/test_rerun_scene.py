@@ -10,7 +10,7 @@ from hackathon import viewer
 from hackathon.sim.render import RenderWorker
 from hackathon.sim.rerun_scene import RerunConfig, RerunScene
 from hackathon.sim.scene import CAMERAS
-from hackathon.sim.simulator import RENDER_SIZE, Simulator
+from hackathon.sim.simulator import PREVIEW_SIZE, Simulator
 
 
 def free_port() -> int:
@@ -30,7 +30,7 @@ def test_recording_holds_bodies_joints_cameras_and_scenario(tmp_path: Path) -> N
         simulator.model,
         [f"sim_{name}" for name in CAMERAS],
         lambda name: renderer.jpeg(
-            CAMERAS[name.removeprefix("sim_")], *RENDER_SIZE, preview=True
+            CAMERAS[name.removeprefix("sim_")], *PREVIEW_SIZE, preview=True
         ),
         lambda: simulator.data.time,
         config,

@@ -272,6 +272,14 @@ case "$verb" in
     open_url "$(container_url)"
     exit 0
     ;;
+  watch)
+    # Reads data/ only, so it runs on the host, where its port is reachable.
+    if command -v uv >/dev/null 2>&1; then
+      exec uv run -q hk "$@"
+    fi
+    echo "hk watch needs uv on the host; inside the container, a VS Code terminal forwards its port" >&2
+    exit 1
+    ;;
 esac
 
 ENGINE=$(detect_engine)

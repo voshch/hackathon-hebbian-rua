@@ -1,0 +1,343 @@
+"""Look from the saved camera poses and build the scene graph.
+
+`hk observe` runs it on its own; an agent run by `hk solve` calls `observe()` for
+each look. The arm visits the poses in observe_poses.toml in order. At each one the
+wrist camera's pose comes from the measured joints (`Camera.on_arm`), and the frame
+goes to Gemini at once, so answers arrive while the arm moves on and goes home:
+
+- items lying on the tray, mat or table: a point each, projected onto the table;
+- plates standing in the rack: a box each, fitted for slot and lean (`hackathon.lean`);
+- on the real rack, when the graph has no slots yet: where loops 1 and 6 stand,
+  which places the rack (`hackathon.real_rack.places`) and measures its pitch.
+
+Sightings from several frames are merged (one per item, the one seen nearest its
+frame's centre; one fit per slot, the best one), then matched into the graph, which
+keeps what it knew before. Frames, fits and the graph are written to the record.
+"""
+
+import asyncio
+import io
+import json
+import math
+import time
+import tomllib
+from collections.abc import Awaitable, Callable
+from functools import cache
+from pathlib import Path
+
+import mujoco
+import numpy as np
+from google.genai import types
+from PIL import Image
+from pydantic import BaseModel
+
+from hackathon import real_rack
+from hackathon.camera import Camera
+from hackathon.lean import Standing, annotate, standing_plates
+from hackathon.rehearse import ARM
+from hackathon.scene_graph import CUTLERY, MATCH_METERS, Item, SceneGraph, kind_of
+from hackathon.sim.assets import so101_directory
+
+POSES = Path(__file__).with_name("observe_poses.toml")
+SPEED = 1.0
+SETTLE_SECONDS = 0.5  # after a move, before the frame: real cameras lag
+SAME_SPOT_METERS = 0.03
+ON_TABLE_Z = 0.008
+# Heights Gemini's points are projected at: handle top, plate rim, bowl rim, cup rim.
+PLANE_Z = {"plate": 0.02, "dish": 0.02, "bowl": 0.04, "cup": 0.06, "other": 0.04}
+HANDLE_Z = 0.013
+RACK_MARGIN = 0.01  # sightings this close to a slot, basket or caddy belong to the rack
+FRAME_Z = 0.005  # the real rack's wire frame on the table
+# A plate fit worse than this (pixels of box mismatch) keeps its slot but not its lean.
+MAX_FIT_PX = 20.0
+
+PROMPT = """\
+The image is from a camera on a robot's wrist, looking at a tray or mat of kitchen
+items next to a dish rack with a small cutlery caddy. The yellow robot gripper in
+the foreground is not an item. List every item lying on the tray, the mat or the
+table. Leave out the rack, the caddy, and anything standing in them.
+label: exactly one of plate, shallow bowl, deep bowl, cup with handle,
+cup without handle, fork, spoon, teaspoon, knife, chopstick, lunchbox.
+point: [y, x] from 0 to 1000, the center for plates, bowls, cups and boxes, the
+middle of the handle for cutlery.
+head_degrees: for cutlery, the direction the head points in the image, 0 is the
+right edge, 90 the top edge, from -180 to 180; 0 for everything else."""
+
+LOCATE = """\
+The image shows a white wire plate rack: a frame on the table with six upright wire
+loops and a black cutlery caddy hooked on one end. Loop 1 is the loop nearest the
+caddy, loop 6 the one at the other end. For loop 1 and for loop 6, give the two
+points where its legs meet the frame on the table, [y, x] normalized 0-1000. Leave
+a list empty when that loop is not fully in the image."""
+
+
+class Seen(BaseModel):
+    label: str
+    point: list[float]
+    head_degrees: float
+
+
+class Look(BaseModel):
+    objects: list[Seen]
+
+
+class Ends(BaseModel):
+    loop_1: list[list[float]]
+    loop_6: list[list[float]]
+
+
+def latest_graph() -> SceneGraph:
+    """The newest scene graph an observe saved (data/agents/<agent>/<run>/NN_graph.json)."""
+    from hackathon.settings import data_directory
+
+    saved = sorted(
+        (data_directory() / "agents").glob("*/*/*_graph.json"),
+        key=lambda path: path.stat().st_mtime,
+    )
+    if not saved:
+        raise RuntimeError("no scene graph saved yet: run `hk observe` first")
+    return SceneGraph.from_json(saved[-1].read_text())
+
+
+def load_poses() -> list[tuple[str, list[float]]]:
+    """(name, joints) of each saved camera pose, in the order they are visited."""
+    poses = tomllib.loads(POSES.read_text()).get("pose", [])
+    return [(pose["name"], list(pose["joints"])) for pose in poses]
+
+
+def save_pose(name: str, joints: list[float], note: str = "") -> None:
+    """Add a pose, or replace the one of that name, keeping the file's header."""
+    text = POSES.read_text()
+    header = text[: text.find("[[pose]]")] if "[[pose]]" in text else text
+    poses = tomllib.loads(text).get("pose", [])
+    entry = {"name": name, "note": note, "joints": [round(v, 4) for v in joints]}
+    poses = [entry if pose["name"] == name else pose for pose in poses]
+    if entry not in poses:
+        poses.append(entry)
+    body = "".join(
+        f'\n[[pose]]\nname = "{pose["name"]}"\nnote = "{pose.get("note", "")}"\n'
+        f"joints = {json.dumps(pose['joints'])}\n"
+        for pose in poses
+    )
+    POSES.write_text(header.rstrip() + "\n" + body)
+
+
+@cache
+def arm_model() -> mujoco.MjModel:
+    """The SO-101 model, for the wrist camera's forward kinematics."""
+    return mujoco.MjModel.from_xml_path(str(so101_directory() / "so101.xml"))
+
+
+async def wrist_camera(station: object) -> str:
+    names = await station.camera_names()  # type: ignore[attr-defined]
+    wrist = [name for name in names if name.endswith("wrist")]
+    if not wrist:
+        raise RuntimeError(f"no wrist camera, the station has {names}")
+    return wrist[0]
+
+
+async def observe(
+    context: object,
+    graph: SceneGraph,
+    step: int = 1,
+    plate: tuple[float, float] | None = None,
+    home: Callable[[], Awaitable[None]] | None = None,
+) -> list[str]:
+    """Visit the saved poses, merge what the frames show into graph, go home.
+    plate: (diameter, thickness) of plates standing in the rack, the real rack's
+    when None. home: how to get home, a plain rehome when None. Returns the frame
+    names written to the record."""
+    started = time.monotonic()
+    station, gemini, record = context.station, context.gemini, context.record  # type: ignore[attr-defined]
+    hand = context.lease.arm(ARM)  # type: ignore[attr-defined]
+    wrist = await wrist_camera(station)
+    plate = plate or real_rack.PLATE
+    frames: list[tuple[str, bytes, Camera]] = []
+    items: list[asyncio.Task] = []
+    for name, joints in load_poses():
+        moved = await hand.move_to_joints(joints, max_joint_speed=SPEED)
+        if not moved.completed:
+            raise RuntimeError(f"cannot reach the {name} pose: {moved.detail}")
+        await asyncio.sleep(SETTLE_SECONDS)
+        state = await station.arm(ARM).state()
+        camera = Camera.on_arm(arm_model(), list(state.measured_joints[:5]))
+        jpeg = (await station.camera_jpeg(wrist)).jpeg
+        (record / f"{step:02d}_{name}.jpg").write_bytes(jpeg)
+        frames.append((name, jpeg, camera))
+        items.append(asyncio.create_task(_items(gemini, jpeg, camera)))
+    going_home = asyncio.create_task(home() if home else _rehome(hand))
+    if not graph.slots():
+        await _place_rack(gemini, graph, frames)
+    fits = await asyncio.gather(
+        *(standing_plates(gemini, jpeg, cam, graph, *plate) for _, jpeg, cam in frames)
+    )
+    sightings = [pair for found in await asyncio.gather(*items) for pair in found]
+    await going_home
+
+    best: dict[str, tuple[Item, Standing, int]] = {}
+    for index, found in enumerate(fits):
+        for item, fitted in found:
+            slot = fitted.slot.name
+            if slot not in best or fitted.error < best[slot][1].error:
+                best[slot] = (item, fitted, index)
+    for index, (name, jpeg, camera) in enumerate(frames):
+        mine = [(i, f) for i, f, at in best.values() if at == index]
+        if mine:
+            (record / f"{step:02d}_{name}_fit.jpg").write_bytes(
+                annotate(jpeg, camera, graph, mine, *plate)
+            )
+    for item, fitted, index in best.values():
+        lean = f"lean {fitted.lean:+.1f} deg"
+        if fitted.error > MAX_FIT_PX:  # the box fits no pose: likely half hidden
+            item.top, lean = None, "lean unknown"
+        print(
+            f"  camera ({frames[index][0]}): plate standing in {fitted.slot.name},"
+            f" {lean} (box fit {fitted.error:.1f} px)",
+            flush=True,
+        )
+    seen = [item for item in unique(sightings) if not _in_rack(graph, item)]
+    graph.observe(seen + [item for item, _, _ in best.values()])
+    (record / f"{step:02d}_graph.json").write_text(graph.to_json())
+    print(
+        f"observe {step} ({time.monotonic() - started:.0f} s, {len(frames)} poses): "
+        + (", ".join(str(item) for item in seen) or "nothing on the table"),
+        flush=True,
+    )
+    return [f"{step:02d}_{name}.jpg" for name, _, _ in frames]
+
+
+async def _rehome(hand: object) -> None:
+    rehomed = await hand.rehome()  # type: ignore[attr-defined]
+    if not rehomed.completed:
+        raise RuntimeError(f"cannot get home: {rehomed.detail}")
+
+
+async def _items(
+    gemini: object, jpeg: bytes, camera: Camera
+) -> list[tuple[Item, float]]:
+    """Items lying in one frame, each with its distance in pixels from the frame's
+    centre (a duplicate seen nearer the centre wins)."""
+    size = Image.open(io.BytesIO(jpeg)).size
+    seen = await gemini.ask(  # type: ignore[attr-defined]
+        [types.Part.from_bytes(data=jpeg, mime_type="image/jpeg"), PROMPT], Look
+    )
+    found = []
+    for item in seen.objects:
+        if len(item.point) != 2:
+            continue
+        kind, variant = kind_of(item.label)
+        row, column = item.point
+        pixel = (column / 1000 * size[0], row / 1000 * size[1])
+        plane = HANDLE_Z if kind in CUTLERY else PLANE_Z.get(kind, 0.04)
+        try:
+            x, y = camera.table_point(pixel, size, plane)
+        except ValueError:
+            continue
+        yaw = (
+            head_yaw(camera, size, pixel, item.head_degrees, plane)
+            if kind in CUTLERY
+            else 0.0
+        )
+        off = math.dist(pixel, (size[0] / 2, size[1] / 2))
+        found.append((Item("", kind, x, y, ON_TABLE_Z, yaw=yaw, variant=variant), off))
+    return found
+
+
+async def _place_rack(
+    gemini: object, graph: SceneGraph, frames: list[tuple[str, bytes, Camera]]
+) -> None:
+    """Find the real rack in the frames and give the graph its places. The rack is
+    snapped to the nearest robot axis (places are axis-aligned boxes)."""
+    answers = await asyncio.gather(
+        *(
+            gemini.ask(  # type: ignore[attr-defined]
+                [types.Part.from_bytes(data=jpeg, mime_type="image/jpeg"), LOCATE], Ends
+            )
+            for _, jpeg, _ in frames
+        )
+    )
+    for (name, jpeg, camera), ends in zip(frames, answers, strict=True):
+        if len(ends.loop_1) != 2 or len(ends.loop_6) != 2:
+            continue
+        size = Image.open(io.BytesIO(jpeg)).size
+        centres = [
+            np.mean(
+                [
+                    camera.table_point(
+                        (p[1] / 1000 * size[0], p[0] / 1000 * size[1]), size, FRAME_Z
+                    )
+                    for p in loop
+                ],
+                axis=0,
+            )
+            for loop in (ends.loop_1, ends.loop_6)
+        ]
+        run = centres[1] - centres[0]
+        pitch = float(np.linalg.norm(run)) / (real_rack.LOOPS - 1)
+        heading = math.degrees(math.atan2(run[1], run[0]))
+        snapped = round(heading / 90) * 90
+        axis = (
+            round(math.cos(math.radians(snapped))),
+            round(math.sin(math.radians(snapped))),
+        )
+        graph.places[:] = real_rack.places(tuple(centres[0]), axis)  # type: ignore[arg-type]
+        print(
+            f"  rack ({name}): loop 1 at ({centres[0][0]:.3f}, {centres[0][1]:.3f}),"
+            f" slots along {heading:+.0f} deg (used {snapped:+d}),"
+            f" pitch {pitch * 1000:.0f} mm (calibrated {real_rack.PITCH * 1000:.0f})",
+            flush=True,
+        )
+        return
+    print("  rack: not found in any frame, no slots in the graph", flush=True)
+
+
+def _in_rack(graph: SceneGraph, item: Item) -> bool:
+    """A sighting on a slot, basket or caddy: from these heights the camera cannot
+    tell what height it sits at, so the graph's memory decides instead."""
+    return any(
+        abs(item.x - place.x) <= place.size_x / 2 + RACK_MARGIN
+        and abs(item.y - place.y) <= place.size_y / 2 + RACK_MARGIN
+        for place in graph.places
+        if place.group in ("slot", "basket", "caddy")
+    )
+
+
+def head_yaw(
+    camera: Camera,
+    size: tuple[int, int],
+    pixel: tuple[float, float],
+    degrees: float,
+    plane: float,
+) -> float:
+    """World yaw (degrees) of a direction drawn in the image at pixel, 0 toward the
+    right edge and 90 toward the top: both ends projected onto the table, so a
+    tilted camera's perspective is accounted for."""
+    step = 20.0
+    tip = (
+        pixel[0] + step * math.cos(math.radians(degrees)),
+        pixel[1] - step * math.sin(math.radians(degrees)),
+    )
+    x0, y0 = camera.table_point(pixel, size, plane)
+    x1, y1 = camera.table_point(tip, size, plane)
+    return math.degrees(math.atan2(y1 - y0, x1 - x0))
+
+
+def unique(found: list[tuple[Item, float]]) -> list[Item]:
+    """One sighting per item across overlapping frames: same kind and variant within
+    MATCH_METERS, or anything within SAME_SPOT_METERS (two frames can name one plate
+    differently, and nothing on the tray stacks), is the same item. The sighting
+    nearest its frame's centre is kept."""
+    kept: list[Item] = []
+    for item, _ in sorted(found, key=lambda pair: pair[1]):
+        if not any(
+            (distance := math.dist((other.x, other.y), (item.x, item.y)))
+            <= SAME_SPOT_METERS
+            or (
+                other.kind == item.kind
+                and other.variant == item.variant
+                and distance <= MATCH_METERS
+            )
+            for other in kept
+        ):
+            kept.append(item)
+    return kept
