@@ -321,6 +321,13 @@ def run_solve(
 
     require_station()
     info = service.ready_info()
+    if info is None and (url := os.environ.get("HEBBIAN_STATION_URL")):
+        info = {
+            "station": url,
+            "media": os.environ.get("HEBBIAN_MEDIA_URL", "http://127.0.0.1:8781"),
+            "mode": "real",
+            "scenario": None,
+        }
     if info is None:
         raise click.ClickException("the stack is still starting, see `hk logs -f`")
     if not (os.environ.get("GEMINI_API_KEY") or os.environ.get("GOOGLE_API_KEY")):

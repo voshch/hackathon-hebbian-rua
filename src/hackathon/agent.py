@@ -22,7 +22,7 @@ from hebbian_rua.client.contract.station_api import ArmMode
 from hebbian_rua.client.station_client import Lease
 from hebbian_rua.client.station_types import LeaseHeldElsewhere
 
-from hackathon import agents
+from hackathon import agents, skills
 from hackathon.gemini import Gemini
 from hackathon.rehearse import ARM
 from hackathon.scenario import Scenario
@@ -214,7 +214,12 @@ async def _converse(
             task = line.strip() or default
             if not task:
                 continue
-            running = asyncio.create_task(instance.solve(task))
+            skill = skills.match(task)
+            running = asyncio.create_task(
+                instance.solve(task)
+                if skill is None
+                else skills.run(skill, instance.context.station, lease)
+            )
             try:
                 async with spinning():
                     await asyncio.wait([running])
@@ -228,7 +233,7 @@ async def _converse(
                 print(f"Gemini: {error.code} {error.message}", flush=True)
             elif error is not None:
                 traceback.print_exception(error)
-            if simulated:
+            if simulated and skill is None:
                 _check()
     finally:
         loop.remove_signal_handler(signal.SIGINT)
@@ -277,7 +282,10 @@ async def _run(
                 await _converse(instance, lease, task, scenario is not None)
             else:
                 async with spinning():
-                    await instance.solve(task)
+                    if (skill := skills.match(task)) is not None:
+                        await skills.run(skill, station, lease)
+                    else:
+                        await instance.solve(task)
         except errors.APIError as error:
             raise RuntimeError(f"Gemini: {error.code} {error.message}") from error
         finally:
