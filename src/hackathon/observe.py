@@ -33,7 +33,7 @@ from pydantic import BaseModel
 
 from hackathon import real_rack
 from hackathon.camera import Camera
-from hackathon.lean import Standing, annotate, standing_plates
+from hackathon.lean import Standing, annotate, ask_quickly, standing_plates
 from hackathon.rehearse import ARM
 from hackathon.scene_graph import (
     CUTLERY,
@@ -234,8 +234,10 @@ async def _items(
     """Items lying in one frame, each with its distance in pixels from the frame's
     centre (a duplicate seen nearer the centre wins)."""
     size = Image.open(io.BytesIO(jpeg)).size
-    seen = await gemini.ask(  # type: ignore[attr-defined]
-        [types.Part.from_bytes(data=jpeg, mime_type="image/jpeg"), PROMPT], Look
+    seen = await ask_quickly(
+        gemini,  # type: ignore[arg-type]
+        [types.Part.from_bytes(data=jpeg, mime_type="image/jpeg"), PROMPT],
+        Look,
     )
     found = []
     for item in seen.objects:
@@ -266,8 +268,10 @@ async def _place_rack(
     snapped to the nearest robot axis (places are axis-aligned boxes)."""
     answers = await asyncio.gather(
         *(
-            gemini.ask(  # type: ignore[attr-defined]
-                [types.Part.from_bytes(data=jpeg, mime_type="image/jpeg"), LOCATE], Ends
+            ask_quickly(
+                gemini,  # type: ignore[arg-type]
+                [types.Part.from_bytes(data=jpeg, mime_type="image/jpeg"), LOCATE],
+                Ends,
             )
             for _, jpeg, _ in frames
         )
