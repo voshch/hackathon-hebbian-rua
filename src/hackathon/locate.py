@@ -24,7 +24,8 @@ PITFALLS = (
     "Keep the jaws fully closed while looking, so the wrist camera view stays aligned.",
     "Point the jaws straight down over the grip point before turning them.",
     "Turn the jaws across the part in one move, not in small steps.",
-    "The turn swings the jaws off the grip point, because the tool point is the jaw tip: re-center after it.",
+    "Reach targets aim the jaw-gap center (point tip only for the fixed jaw tip), but a "
+    "turn of the wrist can still shift the gap off the grip point: re-center after it.",
 )
 
 type Instruct = Callable[[str], Awaitable[bool]]
