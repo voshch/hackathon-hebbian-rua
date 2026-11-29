@@ -58,9 +58,7 @@ def main() -> None:
         print(f"loading {arguments.scenario}", flush=True)
         if switch_scenario(arguments.scenario) != 0:
             raise SystemExit(f"could not load {arguments.scenario}")
-        if not asyncio.run(
-            wait_controller(arguments.server, arguments.media_server)
-        ):
+        if not asyncio.run(wait_controller(arguments.server, arguments.media_server)):
             raise SystemExit("controller did not come up")
 
     slots = slots_from(arguments.slots_from, arguments.scenario)

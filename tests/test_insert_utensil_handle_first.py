@@ -58,9 +58,7 @@ def test_slot_misaligned_beyond_margin_collides(station: SimStation) -> None:
     station.arm.move_to(sx, sy, 200.0, fork=station.fork)
     station.arm.set_tilt(90.0, fork=station.fork)
     offset = (SLOT_MARGIN_MM + 5.0, 0.0)
-    clear = station.arm.check_slot_clearance(
-        caddy, 1, station.fork, xy_offset=offset
-    )
+    clear = station.arm.check_slot_clearance(caddy, 1, station.fork, xy_offset=offset)
     assert not clear.ok
     assert "collision" in clear.reason.lower()
 

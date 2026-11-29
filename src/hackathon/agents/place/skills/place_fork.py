@@ -52,9 +52,7 @@ def tool_for_handle_end(
     return PoseXYZY(tool_x, tool_y, tool_z, 90.0)
 
 
-def slot_from_caddy(
-    compartment: int = 1, *, scenario: str | None = None
-) -> SlotPose:
+def slot_from_caddy(compartment: int = 1, *, scenario: str | None = None) -> SlotPose:
     if scenario is None:
         try:
             from hackathon.agents.fork_shiny.config import SCENARIO as scenario

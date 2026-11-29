@@ -25,7 +25,9 @@ def main() -> None:
     objects = run_directory() / "objects.json"
     if objects.is_file():
         data = json.loads(objects.read_text())
-        print("fork pos:", data.get("bodies", {}).get("fork", {}).get("pos"), flush=True)
+        print(
+            "fork pos:", data.get("bodies", {}).get("fork", {}).get("pos"), flush=True
+        )
     print(
         "Fork should now sit in the jaws (weld). "
         "If the arm is still tripped, clear/enable before teach moves.",

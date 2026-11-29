@@ -1,6 +1,6 @@
 """Trials for insert_utensil_handle_first (hinge / friction).
 
-    uv run python -m hackathon.agents.fork_shiny.trials --kind fork --held hinge --trials 5
+uv run python -m hackathon.agents.fork_shiny.trials --kind fork --held hinge --trials 5
 """
 
 from __future__ import annotations
@@ -38,9 +38,7 @@ def _force_stop_stack() -> None:
     pid_path.unlink(missing_ok=True)
     os.system("pkill -9 -f 'hackathon up' >/dev/null 2>&1 || true")
     os.system("pkill -9 -f 'rua serve' >/dev/null 2>&1 || true")
-    os.system(
-        "fuser -k 8792/tcp 8781/tcp 9090/tcp 9876/tcp >/dev/null 2>&1 || true"
-    )
+    os.system("fuser -k 8792/tcp 8781/tcp 9090/tcp 9876/tcp >/dev/null 2>&1 || true")
 
 
 async def wait_controller(server: str, media: str) -> bool:
@@ -96,9 +94,7 @@ async def one_trial(
             )
     if "max_swing_deg=" in result.detail:
         with contextlib.suppress(ValueError):
-            max_swing = float(
-                result.detail.split("max_swing_deg=")[1].split(";")[0]
-            )
+            max_swing = float(result.detail.split("max_swing_deg=")[1].split(";")[0])
     print(
         f"trial ok={result.ok} reason={result.reason} "
         f"max_swing={max_swing:.1f} swing_at_lower={swing_at_lower:.1f} "

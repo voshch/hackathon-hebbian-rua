@@ -35,9 +35,7 @@ def _reach_reason(x: float, y: float) -> str:
     return ""
 
 
-def slot_from_caddy(
-    compartment: int = 1, *, scenario: str | None = None
-) -> SlotPose:
+def slot_from_caddy(compartment: int = 1, *, scenario: str | None = None) -> SlotPose:
     if scenario is None:
         try:
             from hackathon.agents.fork_shiny.config import SCENARIO as scenario
@@ -125,8 +123,8 @@ async def insert_utensil_handle_first(
     max_head = caddy["compartment_width_m"] - caddy["wall_clearance_m"]
     if spec.head_width_m > max_head:
         detail = (
-            f"head_too_wide: head {spec.head_width_m*100:.1f}cm > "
-            f"open {max_head*100:.1f}cm"
+            f"head_too_wide: head {spec.head_width_m * 100:.1f}cm > "
+            f"open {max_head * 100:.1f}cm"
         )
         print(detail, flush=True)
         return PlaceResult(
@@ -157,9 +155,7 @@ async def insert_utensil_handle_first(
                 item_id=held_utensil.item_id,
             )
 
-    orientation = GraspOrientation(
-        approach=NamedApproach.down, jaw_yaw_degrees=90.0
-    )
+    orientation = GraspOrientation(approach=NamedApproach.down, jaw_yaw_degrees=90.0)
     speed = float(spec.carry_speed)
     settle = float(spec.settle_wait_s)
     print(

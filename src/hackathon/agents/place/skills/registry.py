@@ -14,7 +14,10 @@ REGISTRY: dict[str, SkillFn] = {}
 CATALOG: dict[str, dict[str, str]] = {
     "fork": {"place": "insert_handle_first", "skill": "insert_utensil_handle_first"},
     "spoon": {"place": "insert_handle_first", "skill": "insert_utensil_handle_first"},
-    "teaspoon": {"place": "insert_handle_first", "skill": "insert_utensil_handle_first"},
+    "teaspoon": {
+        "place": "insert_handle_first",
+        "skill": "insert_utensil_handle_first",
+    },
     "knife": {"place": "insert_handle_first", "skill": "insert_utensil_handle_first"},
     "dessert_fork": {
         "place": "insert_handle_first",

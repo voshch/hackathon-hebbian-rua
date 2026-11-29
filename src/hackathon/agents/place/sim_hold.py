@@ -22,7 +22,9 @@ def teleport_path() -> Path:
     return run_directory() / "place_teleport.json"
 
 
-def start_hold(body: str, item_in_tool: PoseXYZY, *, scenario: str | None = None) -> None:
+def start_hold(
+    body: str, item_in_tool: PoseXYZY, *, scenario: str | None = None
+) -> None:
     """Sticky-attach `body` (short MJCF name, e.g. plate) to the tool site."""
     payload = {
         "body": body,
@@ -45,9 +47,7 @@ def stop_hold() -> None:
         path.unlink()
 
 
-def teleport_body(
-    body: str, pose: PoseXYZY, *, scenario: str | None = None
-) -> None:
+def teleport_body(body: str, pose: PoseXYZY, *, scenario: str | None = None) -> None:
     """One-shot set of a free body's world pose (pos + yaw about Z)."""
     payload = {
         "body": body,

@@ -32,7 +32,9 @@ PLATE_BODY = "plate"
 TRUTH_WAIT = 0.6
 
 
-def approach_from_down(degrees_from_down: float, side_degrees: float) -> GraspOrientation:
+def approach_from_down(
+    degrees_from_down: float, side_degrees: float
+) -> GraspOrientation:
     phi = math.radians(degrees_from_down)
     inward = math.radians(side_degrees + 180.0)
     approach = ApproachDirection(

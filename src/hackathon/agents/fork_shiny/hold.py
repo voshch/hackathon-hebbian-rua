@@ -42,9 +42,7 @@ async def _raise_for_clearance(station: StationClient, arm_name: str) -> None:
             approach=NamedApproach.down, jaw_yaw_degrees=90.0
         )
         try:
-            await move(
-                mover, x, y, CLEAR_Z, orientation, station, mover, arm_name
-            )
+            await move(mover, x, y, CLEAR_Z, orientation, station, mover, arm_name)
         except EffortLimit:
             await recover(station, mover, arm_name, stuck=True)
             print("warning: could not raise to clearance height", flush=True)
@@ -66,9 +64,7 @@ async def prepare_held(
             raise SystemExit(f"could not switch to scenario {scenario}")
     async with StationClient(server, media_server=media) as station:
         if kind == "fork" and held_mode == "weld":
-            held, mode = await hold_fork_vertical(
-                station, arm_name, scenario=scenario
-            )
+            held, mode = await hold_fork_vertical(station, arm_name, scenario=scenario)
             pinch_cm = 5.0
             tool = held.tool_at_grasp
         else:

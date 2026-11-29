@@ -145,16 +145,12 @@ async def hold_utensil(
             )
             if lifted != "ok":
                 print(f"hold lift missed ({lifted}), trying stub pose", flush=True)
-                await move(
-                    mover, cx, cy, cz, orientation, station, mover, arm_name
-                )
+                await move(mover, cx, cy, cz, orientation, station, mover, arm_name)
         except EffortLimit as error:
             print(f"hold lift effort ({error}), recover then stub pose", flush=True)
             await recover(station, mover, arm_name, stuck=True)
             try:
-                await move(
-                    mover, cx, cy, cz, orientation, station, mover, arm_name
-                )
+                await move(mover, cx, cy, cz, orientation, station, mover, arm_name)
             except EffortLimit:
                 print(
                     "stub pose also effort-limited; attaching at current tool pose",

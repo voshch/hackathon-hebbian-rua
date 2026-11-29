@@ -126,17 +126,17 @@ def print_balance_report(catalog: dict[str, UtensilSpec] | None = None) -> None:
         if spec is None:
             continue
         print(
-            f"{kind}: length={spec.total_length_m*100:.1f}cm "
-            f"balance_from_tip={spec.balance_from_tip_m*100:.2f}cm "
-            f"pinch_from_tip={spec.pinch_from_tip_m*100:.2f}cm "
+            f"{kind}: length={spec.total_length_m * 100:.1f}cm "
+            f"balance_from_tip={spec.balance_from_tip_m * 100:.2f}cm "
+            f"pinch_from_tip={spec.pinch_from_tip_m * 100:.2f}cm "
             f"pinch_ok={spec.pinch_ok}",
             flush=True,
         )
         if not spec.pinch_ok and kind != "chopstick":
             print(
                 f"  WARNING: pinch is on the HANDLE side of the balance point "
-                f"(pinch {spec.pinch_from_tip_m*100:.2f}cm >= "
-                f"balance {spec.balance_from_tip_m*100:.2f}cm from tip)",
+                f"(pinch {spec.pinch_from_tip_m * 100:.2f}cm >= "
+                f"balance {spec.balance_from_tip_m * 100:.2f}cm from tip)",
                 flush=True,
             )
 

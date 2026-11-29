@@ -73,9 +73,7 @@ async def hold_fork_vertical(
     cx, cy = STUB_TOOL_XY
     cz = STUB_TOOL_Z
     # Approach straight down; fork +Z stays world-up via the sticky hold.
-    orientation = GraspOrientation(
-        approach=NamedApproach.down, jaw_yaw_degrees=90.0
-    )
+    orientation = GraspOrientation(approach=NamedApproach.down, jaw_yaw_degrees=90.0)
 
     async with station.holding_lease(f"hold fork {item_id}") as lease:
         arm = station.arm(arm_name)

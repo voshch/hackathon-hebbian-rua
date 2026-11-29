@@ -70,12 +70,14 @@ async def stub_hold_item(
     if body is None:
         raise ValueError(f"stub pick has no body mapping for kind {kind!r}")
     obj_id = item_id or f"{kind}_0"
-    offset = PoseXYZY(*STUB_PLATE_IN_TOOL) if kind == "plate" else PoseXYZY(0.0, 0.0, -0.02, 0.0)
+    offset = (
+        PoseXYZY(*STUB_PLATE_IN_TOOL)
+        if kind == "plate"
+        else PoseXYZY(0.0, 0.0, -0.02, 0.0)
+    )
     cx, cy, cz = STUB_CARRY_POSE
     yaw = STUB_CARRY_YAW
-    orientation = GraspOrientation(
-        approach=NamedApproach.down, jaw_yaw_degrees=yaw
-    )
+    orientation = GraspOrientation(approach=NamedApproach.down, jaw_yaw_degrees=yaw)
 
     stop_hold()
     async with station.holding_lease(f"place stub hold {obj_id}") as lease:
@@ -91,9 +93,7 @@ async def stub_hold_item(
         if not rehomed.completed:
             raise RuntimeError(f"rehome failed: {rehomed}")
         await mover.set_gripper(0.8)
-        arrived = await move(
-            mover, cx, cy, cz, orientation, station, mover, arm_name
-        )
+        arrived = await move(mover, cx, cy, cz, orientation, station, mover, arm_name)
         if arrived != "ok":
             raise RuntimeError(
                 f"stub carry pose unreachable at {cx:.3f},{cy:.3f},{cz:.3f}"
