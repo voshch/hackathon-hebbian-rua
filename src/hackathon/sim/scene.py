@@ -15,6 +15,10 @@ TOOL_SITE = "tool"
 TOOL_OFFSET = (-0.0079, -0.000218, -0.098128)
 REST_POSE = (0.0, -1.74, 1.2, 1.3, -1.55)
 GRIPPER_REST = 0.0
+# Menagerie's gripper joint reads 0 rad with the jaw tips still 15 mm apart and
+# only meets at its lower limit. RUA's "closed" (0) is mapped onto that limit, as
+# on a calibrated arm, so a 12 mm cutlery handle is held rather than slipped.
+GRIPPER_OFFSET = -0.174
 
 
 def _geom_size(item: SceneObject) -> list[float]:
@@ -88,7 +92,9 @@ def build_spec(scenario: Scenario) -> mujoco.MjSpec:
 def rest_scene(model: mujoco.MjModel, data: mujoco.MjData) -> None:
     """Put the arm at its rest pose with matching actuator targets."""
     for name, angle in zip(
-        (*ARM_JOINTS, GRIPPER_JOINT), (*REST_POSE, GRIPPER_REST), strict=True
+        (*ARM_JOINTS, GRIPPER_JOINT),
+        (*REST_POSE, GRIPPER_REST + GRIPPER_OFFSET),
+        strict=True,
     ):
         data.qpos[model.joint(name).qposadr[0]] = angle
         data.ctrl[model.actuator(name).id] = angle

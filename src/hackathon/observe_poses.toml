@@ -1,0 +1,14 @@
+# Camera poses `hk observe` (and `observe()` in agents) visits to build the scene
+# graph, in order. joints: radians, pan, shoulder lift, elbow, wrist flex, wrist roll.
+# `hk observe save NAME` adds a pose, or replaces one of that name, with the arm's
+# current pose.
+
+[[pose]]
+name = "over_tray"
+note = "saved from the arm on 2026-11-29: low over the tray, camera looking down"
+joints = [0.0, -1.2997, 0.69, 1.6573, -1.5221]
+
+[[pose]]
+name = "front"
+note = "arm leaned back, camera 0.30 m up behind the tray looking forward 42 deg down at the tray and the rack"
+joints = [0.3, -1.72, 0.24, 1.6, -1.52]
