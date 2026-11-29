@@ -158,6 +158,43 @@ def _holds(keys: list[Key], index: int) -> bool:
     return False
 
 
+def held_close(keys: list[Key]) -> int | None:
+    """Index of the keyframe the jaws closed from in the grasp that held, None without a close."""
+    closes = [
+        index for index, (a, b) in enumerate(itertools.pairwise(keys)) if _closes(a, b)
+    ]
+    held = [index for index in closes if _holds(keys, index)]
+    return held[-1] if held else (closes[-1] if closes else None)
+
+
+def gripper_step(opening: float) -> kb.ReplayStep:
+    """An absolute gripper line for the opening reached: bare open and close are relative steps."""
+    if opening <= GRIPPER_CHANGED:
+        return kb.ReplayStep(line="close gripper fully", by="skill")
+    return kb.ReplayStep(line=f"open gripper to {round(opening * 100)}%", by="skill")
+
+
+def skill_steps(poses: list[kb.RelativePose]) -> list[kb.ReplayStep]:
+    """The merged grasp as skill lines: open, one descent, a full close, the lift."""
+    grasp = next(
+        (
+            index
+            for index, pose in enumerate(poses)
+            if pose.gripper == 0.0 and abs(pose.above_grasp_mm) < 1
+        ),
+        None,
+    )
+    if grasp is None or grasp == 0:
+        return []
+    lines = [gripper_step(poses[grasp - 1].gripper).line]
+    if poses[0].above_grasp_mm >= 1:
+        lines.append(f"down {round(poses[0].above_grasp_mm)}mm")
+    lines.append("close gripper fully")
+    if poses[-1].above_grasp_mm >= 1 and poses[-1] is not poses[grasp]:
+        lines.append(f"up {round(poses[-1].above_grasp_mm)}mm")
+    return [kb.ReplayStep(line=line, by="skill") for line in lines]
+
+
 def _relative(key: Key, grasp: Key, opening: float) -> kb.RelativePose:
     return kb.RelativePose(
         above_grasp_mm=round(key.position_mm[2] - grasp.position_mm[2], 1),
@@ -189,8 +226,8 @@ def relative(keys: list[Key]) -> list[kb.RelativePose]:
         ]
         start = above[-1] if above else 0
         return [_relative(key, grasp, key.opening) for key in keys[start:]]
-    held = [index for index in closes if _holds(keys, index)]
-    close = held[-1] if held else closes[-1]
+    close = held_close(keys)
+    assert close is not None
     grasp = keys[close]
     before = keys[: close + 1]
     opening = max(key.opening for key in before)

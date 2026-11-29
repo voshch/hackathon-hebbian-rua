@@ -2,28 +2,39 @@
 
 import json
 from collections.abc import Awaitable, Callable
+from datetime import datetime
 from typing import Any
 
 from google.genai import types
 from pydantic import BaseModel
 
-from hackathon import kb
+from hackathon import kb, skills
 from hackathon.agent import Context
 from hackathon.agents.simple.agent import Simple
 from hackathon.agents.teach import record
 from hackathon.agents.teach.look import Wrist
+from hackathon.rehearse import ARM
+from hackathon.settings import data_directory
 
 HELP = """\
-pick up the fork   any line goes to the usual skills, reach or Gemini path; known
-                   objects named in it bring their learned conditioning along
+pick up the fork   a known object and task with taught steps replays them: skill
+                   steps without Gemini, Gemini steps with the conditioning, and on a
+                   failed step Gemini finishes with the conditioning; any other line
+                   goes the usual skills, reach or Gemini path, with the conditioning
+                   of known objects it names
 /keep              it worked in one shot: distill the last instruction into
                    conditioning for its object and task
 /keep TASK         it worked step by step: distill every step since the last /keep
-                   or /drop into a checklist for TASK, e.g. /keep pick up the fork
+                   or /drop into a checklist and replay steps for TASK, e.g.
+                   /keep pick up the fork
 /drop              forget the steps so far and start over
 /show [OBJECT]     the knowledge base, or one object
 The arm is recorded the whole time: every rest point of the tool and gripper."""
 
+GRIPPER_CLOSED = 0.05
+HELD_OPENING = 0.03
+GRIPPER_OFF = 0.15
+JOG_SHARE = 0.8
 TRANSCRIPT_LINES = 40
 TRANSCRIPT_CHARACTERS = 300
 
@@ -49,6 +60,8 @@ class Teach(Simple):
         self._recorder = record.Recorder(context.station)
         self._recorder.start()
         self._typed: list[str] = []
+        self._typed_keys: list[int] = []
+        self._since = datetime.now()
         self._mark = 0
         self._key_mark = 0
         self._line_mark = 0
@@ -73,11 +86,19 @@ class Teach(Simple):
             except RuntimeError as error:
                 print(f"/{word}: {error}", flush=True)
             return
+        match = kb.find_task(task)
+        if match is not None and match[0].tasks[match[1]].replay:
+            await self._replay(task, *match)
+            return
         self._typed.append(task)
+        self._typed_keys.append(len(self._recorder.keys))
         self._line_mark = len(self._transcript())
         self._line_key = len(self._recorder.keys)
-        found = kb.mentioned(task)
-        _, _, config = await self._connect()
+        await self._gemini(task, kb.mentioned(task))
+
+    async def _gemini(self, task: str, found: list[kb.ObjectEntry]) -> bool:
+        """The line through Gemini, with the conditioning of found objects. True when Gemini called finish."""
+        robot, _, config = await self._connect()
         if found:
             names = ", ".join(entry.name for entry in found)
             print(f"conditioning from the knowledge base: {names}", flush=True)
@@ -95,6 +116,99 @@ class Teach(Simple):
         else:
             config.thinking_config = None
         await super().solve(task)
+        return robot.finish_reason is not None
+
+    async def _skill(self, line: str, grasping: bool) -> tuple[bool, str]:
+        """Run a taught skill line without Gemini, with what went wrong when it did not do what it says."""
+        skill = skills.match(line)
+        if skill is None:
+            needed = False
+
+            async def refuse(_: str) -> bool:
+                nonlocal needed
+                needed = True
+                return False
+
+            key = "real" if self.context.scenario is None else "sim"
+            await skills.perform(
+                line, self.context.station, self.context.lease, key, refuse
+            )
+            return not needed, "no skill or reach understands this line"
+        arm = self.context.station.arm(ARM)
+        before = await arm.state()
+        completed = await skills.run(skill, self.context.station, self.context.lease)
+        after = await arm.state()
+        if not completed:
+            return False, "the skill did not complete"
+        if skill.name in ("gripper", "gripper_step"):
+            start = before.gripper_opening or 0.0
+            target = skill.value if skill.name == "gripper" else start + skill.value
+            target = min(max(target, 0.0), 1.0)
+            opening = after.gripper_opening or 0.0
+            if grasping and target <= GRIPPER_CLOSED and opening < HELD_OPENING:
+                return False, f"the jaws closed on nothing ({opening:.2f})"
+            if target > GRIPPER_CLOSED and abs(opening - target) > GRIPPER_OFF:
+                return (
+                    False,
+                    f"the gripper stopped at {opening:.2f}, asked {target:.2f}",
+                )
+        if skill.name == "jog" and before.tool is not None and after.tool is not None:
+            asked = sum(value * value for value in skill.delta) ** 0.5 * 1000
+            moved = (
+                sum(
+                    (b - a) ** 2
+                    for a, b in zip(
+                        before.tool.position, after.tool.position, strict=True
+                    )
+                )
+                ** 0.5
+                * 1000
+            )
+            if moved < asked * JOG_SHARE:
+                return False, f"the jog moved {moved:.0f} of {asked:.0f} mm"
+        return True, ""
+
+    async def _replay(self, task: str, entry: kb.ObjectEntry, name: str) -> None:
+        conditioning = entry.tasks[name]
+        steps = conditioning.replay
+        print(
+            f"replaying {len(steps)} taught steps for '{conditioning.task}' on the "
+            f"{entry.name}",
+            flush=True,
+        )
+        done: list[str] = []
+        opened = False
+        for number, step in enumerate(steps, 1):
+            print(f"[replay {number}/{len(steps)}] {step.by}: {step.line}", flush=True)
+            if step.by == "skill":
+                ok, failure = await self._skill(step.line, opened)
+                skill = skills.match(step.line)
+                if skill is not None and skill.name in ("gripper", "gripper_step"):
+                    opened = skill.value > GRIPPER_CLOSED
+            else:
+                ok = await self._gemini(step.line, [entry])
+                failure = "" if ok else "Gemini did not finish the step"
+            if not ok:
+                rest = [later.line for later in steps[number:]]
+                print(
+                    f"step {number} failed: {failure}, Gemini finishes the task",
+                    flush=True,
+                )
+                await self._gemini(
+                    f"{task}. Replaying the taught steps, step {number} "
+                    f"'{step.line}' failed: {failure}. Done so far: {done or 'none'}. "
+                    f"Taught steps left: {rest or 'none'}. Finish the task from here.",
+                    [entry],
+                )
+                return
+            done.append(step.line)
+        conditioning.kept += 1
+        kb.save(entry)
+        print(
+            f"replay done in {len(steps)} steps, '{conditioning.task}' kept "
+            f"{conditioning.kept}x",
+            flush=True,
+        )
 
     def _transcript(self) -> list[dict[str, Any]]:
         path = self.context.record / "transcript.jsonl"
@@ -102,8 +216,29 @@ class Teach(Simple):
             return []
         return [json.loads(line) for line in path.read_text().splitlines()]
 
+    def _typed_lines(self) -> list[str]:
+        """Lines typed at the prompt since the last /keep or /drop, slash commands left out."""
+        path = data_directory() / "agents" / "history"
+        if not path.is_file():
+            return []
+        lines: list[str] = []
+        stamp: datetime | None = None
+        for raw in path.read_text().splitlines():
+            if raw.startswith("# "):
+                try:
+                    stamp = datetime.fromisoformat(raw[2:].strip())
+                except ValueError:
+                    stamp = None
+            elif raw.startswith("+") and stamp is not None and stamp >= self._since:
+                line = raw[1:].strip()
+                if line and not line.startswith("/"):
+                    lines.append(line)
+        return lines
+
     def _restart(self) -> None:
         self._typed = []
+        self._typed_keys = []
+        self._since = datetime.now()
         self._mark = len(self._transcript())
         self._key_mark = len(self._recorder.keys)
 
@@ -195,6 +330,20 @@ class Teach(Simple):
         if not keys:
             raise RuntimeError("the arm has not moved since the last /keep or /drop")
         poses = record.relative(keys)
+        lines: list[str] = []
+        replay: list[kb.ReplayStep] = []
+        if guided:
+            lines = self._typed_lines() or list(self._typed)
+            close = record.held_close(keys)
+            positioning = [
+                kb.ReplayStep(line=line, by="gemini")
+                for line, at in zip(self._typed, self._typed_keys, strict=True)
+                if close is None or at - self._key_mark <= close
+            ]
+            if positioning:
+                first = self._typed_keys[0] - self._key_mark
+                replay.append(record.gripper_step(keys[max(first - 1, 0)].opening))
+            replay += positioning + record.skill_steps(poses)
         distilled = await self._distill(guided, task, typed, calls, poses)
         name = kb.key(distilled.object)
         entry = kb.load_object(name) or kb.ObjectEntry(
@@ -212,13 +361,20 @@ class Teach(Simple):
             checklist=distilled.checklist,
             pitfalls=distilled.pitfalls,
             poses=poses,
+            lines=lines,
+            replay=replay,
             source=self.context.scenario.name if self.context.scenario else "real",
             kept=previous.kept + 1 if previous else 1,
         )
         entry.tasks[kb.key(task_name)] = conditioning
         path = kb.save(entry)
         self._restart()
-        print(f"kept to {path}\n{kb.render_task(entry, conditioning)}", flush=True)
+        steps = "".join(f"\n  {step.by}: {step.line}" for step in replay)
+        print(
+            f"kept to {path}\n{kb.render_task(entry, conditioning)}"
+            + (f"\n- replay:{steps}" if replay else ""),
+            flush=True,
+        )
 
     async def _do_show(self, name: str) -> None:
         if name:

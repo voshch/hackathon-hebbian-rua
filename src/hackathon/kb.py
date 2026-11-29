@@ -28,6 +28,13 @@ class RelativePose(BaseModel):
     gripper: float
 
 
+class ReplayStep(BaseModel):
+    """One taught line, run by the skills (no Gemini) or by Gemini with the conditioning."""
+
+    line: str
+    by: str
+
+
 class Conditioning(BaseModel):
     """What worked for one task on one object, distilled from a one-shot run or a guided one."""
 
@@ -40,6 +47,8 @@ class Conditioning(BaseModel):
     checklist: list[str]
     pitfalls: list[str] = Field(default_factory=list)
     poses: list[RelativePose] = Field(default_factory=list)
+    lines: list[str] = Field(default_factory=list)
+    replay: list[ReplayStep] = Field(default_factory=list)
     source: str
     recorded: str = Field(
         default_factory=lambda: datetime.now().isoformat("T", "seconds")
@@ -109,6 +118,16 @@ def mentioned(text: str) -> list[ObjectEntry]:
         for name in objects()
         if f"_{name}_" in words and (entry := load_object(name)) is not None
     ]
+
+
+def find_task(text: str) -> tuple[ObjectEntry, str] | None:
+    """The known object and task key a line asks for, e.g. "pick up the fork" -> (fork, pick)."""
+    for entry in mentioned(text):
+        wanted = task_key(text, entry.name)
+        for name in entry.tasks:
+            if wanted == name or wanted.startswith(f"{name}_"):
+                return entry, name
+    return None
 
 
 def _pose(pose: RelativePose) -> str:
