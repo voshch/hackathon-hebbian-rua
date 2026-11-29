@@ -11,8 +11,8 @@ frame at each, and builds a scene graph from them. The graph holds:
 Agents get the same graph by calling `observe()` from Python. yinasaurus's place
 agent reads it with `--slots-from=teammate`.
 
-One observe with the three saved poses takes about 12 s and makes 6 Gemini calls
-(gemini-4-hydrogen, about $0.04). observe's own calls run at low thinking; at the
+One observe with the three saved poses takes about 15 s in the simulator and makes 6
+Gemini calls (gemini-4-hydrogen, about $0.04). observe's own calls run at low thinking; at the
 model's default thinking the same observe took 110 s.
 
 ## 1. Start a stack
@@ -73,6 +73,21 @@ A pose is useful when:
   `(0.9, -0.29, -0.84, 1.6, -1.57)` read both plates within 0.4° in the simulator.
 
 ## 3. Run it
+
+When each frame is taken:
+
+1. The arm moves to the pose, its fastest joint at 0.5 rad/s.
+2. The arm's joints are read every 0.1 s until two readings in a row differ by less
+   than 0.002 rad: the arm has stopped.
+3. Frames are fetched until one was taken at least 0.2 s after the arm stopped.
+   Cameras that do not report when a frame was taken get a 0.5 s pause instead,
+   and the first frame fetched is thrown away.
+4. Each pose logs `<pose>: frame N s after the move`.
+
+On the real arm, tune these at the top of `src/hackathon/observe.py`: `SPEED`,
+`STILL_RADIANS`, `AFTER_STILL_SECONDS`, `SETTLE_SECONDS`. If frames come out
+blurred, lower `SPEED` or raise `AFTER_STILL_SECONDS`.
+
 
 In a second terminal, start the live view first if you want it:
 

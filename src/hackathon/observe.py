@@ -47,8 +47,15 @@ from hackathon.scene_graph import (
 from hackathon.sim.assets import so101_directory
 
 POSES = Path(__file__).with_name("observe_poses.toml")
-SPEED = 1.0
-SETTLE_SECONDS = 0.5  # after a move, before the frame: real cameras lag
+# Taking a frame on the real arm: move gently, wait until the joints stop moving,
+# then use a frame the camera took after that. Tune these on the arm.
+SPEED = 0.5  # rad/s, the fastest joint during a move to a pose
+STILL_RADIANS = 0.002  # joints moving less than this between two reads are still
+STILL_POLL_SECONDS = 0.1
+STILL_TIMEOUT_SECONDS = 3.0
+AFTER_STILL_SECONDS = 0.2  # the frame must be taken at least this long after
+FRAME_TIMEOUT_SECONDS = 2.0
+SETTLE_SECONDS = 0.5  # cameras that do not stamp frames: wait this long instead
 SAME_SPOT_METERS = 0.03
 ON_TABLE_Z = 0.008
 # Heights Gemini's points are projected at: handle top, plate rim, bowl rim, cup rim.
@@ -137,6 +144,34 @@ def arm_model() -> mujoco.MjModel:
     return mujoco.MjModel.from_xml_path(str(so101_directory() / "so101.xml"))
 
 
+async def still_frame(station: object, wrist: str) -> tuple[list[float], bytes, float]:
+    """(joints, frame, seconds waited) once the arm has stopped: the joints read the
+    same twice in a row, then a frame the camera took after that. Frames without a
+    capture time get a fixed wait and the first one fetched is skipped (it may be
+    buffered from during the move)."""
+    started = time.monotonic()
+    arm = station.arm(ARM)  # type: ignore[attr-defined]
+    before = list((await arm.state()).measured_joints[:5])
+    while time.monotonic() - started < STILL_TIMEOUT_SECONDS:
+        await asyncio.sleep(STILL_POLL_SECONDS)
+        now = list((await arm.state()).measured_joints[:5])
+        if max(abs(a - b) for a, b in zip(now, before, strict=True)) < STILL_RADIANS:
+            break
+        before = now
+    still_ns = time.time_ns()
+    deadline = time.monotonic() + FRAME_TIMEOUT_SECONDS
+    frame = await station.camera_jpeg(wrist)  # type: ignore[attr-defined]
+    if getattr(frame, "captured_at_unix_ns", None) is None:
+        await asyncio.sleep(SETTLE_SECONDS)
+        frame = await station.camera_jpeg(wrist)  # type: ignore[attr-defined]
+    else:
+        wanted = still_ns + int(AFTER_STILL_SECONDS * 1e9)
+        while frame.captured_at_unix_ns < wanted and time.monotonic() < deadline:
+            await asyncio.sleep(0.05)
+            frame = await station.camera_jpeg(wrist)  # type: ignore[attr-defined]
+    return before, frame.jpeg, time.monotonic() - started
+
+
 async def wrist_camera(station: object) -> str:
     names = await station.camera_names()  # type: ignore[attr-defined]
     wrist = [name for name in names if name.endswith("wrist")]
@@ -170,10 +205,9 @@ async def observe(
             moved = await hand.move_to_joints(joints, max_joint_speed=SPEED)
             if not moved.completed:
                 raise RuntimeError(f"cannot reach the {name} pose: {moved.detail}")
-            await asyncio.sleep(SETTLE_SECONDS)
-            state = await station.arm(ARM).state()
-            camera = Camera.on_arm(arm_model(), list(state.measured_joints[:5]))
-            jpeg = (await station.camera_jpeg(wrist)).jpeg
+            joints_now, jpeg, waited = await still_frame(station, wrist)
+            print(f"  {name}: frame {waited:.1f} s after the move", flush=True)
+            camera = Camera.on_arm(arm_model(), joints_now)
             (record / f"{step:02d}_{name}.jpg").write_bytes(jpeg)
             frames.append((name, jpeg, camera))
             pending.append(asyncio.create_task(_items(gemini, jpeg, camera)))

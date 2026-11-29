@@ -101,6 +101,9 @@ flowchart LR
   positions by intersecting their ray with a plane at the item's typical height
   (handle top for cutlery, rim height for plates, bowls and cups). Cutlery direction
   comes from projecting two points along it, which handles a tilted camera.
+- **Taking a frame:** the arm moves at up to 0.5 rad/s, waits until its joints stop
+  changing, and uses a frame the camera took at least 0.2 s after that (cameras
+  without capture times: a 0.5 s pause).
 - **Concurrency:** each frame goes to Gemini as soon as it is taken, so the answers
   arrive while the arm moves to the next pose and back home. Questions are asked at
   low thinking.
@@ -193,7 +196,7 @@ finished: There are 2 plates standing in the rack: dish_2 in rack.slot_1 and dis
 | Plate lean, Gemini boxes, `front` pose | +10 to +16° against +18° over five runs; the plate hidden behind it comes out "lean unknown" |
 | Tray items, earlier three-view top-down survey | all 11 found, within 5 mm; cutlery direction within 6° |
 | Tray items, the three saved poses | all 11 found; 8 within 5 mm, the fork 9.5 mm, the mug and lunchbox 19 mm (seen only from the side) |
-| One observe, three poses | 12 s, 6 Gemini calls, about $0.04 |
+| One observe, three poses | 15 s, 6 Gemini calls, about $0.04 |
 
 Viewpoint matters more than distance. Looking across the rack, with the slots running
 left to right in the frame, reads leans about 4 px per degree from any height, and
