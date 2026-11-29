@@ -62,7 +62,49 @@
    ],
    "source": "real",
    "recorded": "2026-11-29T05:45:56",
-   "kept": 2
+   "kept": 2,
+   "lines": [
+    "close gripper",
+    "turn to face the fork",
+    "position gripper directly over the part where the fork handle meets the metal",
+    "turn gripper to be perpendicular to the handle",
+    "open gripper to 25%",
+    "down until gripper is level with handle",
+    "up 3cm",
+    "down 2cm",
+    "close gripper fully",
+    "all the way up"
+   ],
+   "replay": [
+    {
+     "line": "turn to face the fork",
+     "by": "gemini"
+    },
+    {
+     "line": "position gripper directly over the part where the fork handle meets the metal",
+     "by": "gemini"
+    },
+    {
+     "line": "turn gripper to be perpendicular to the handle",
+     "by": "gemini"
+    },
+    {
+     "line": "open gripper to 25%",
+     "by": "skill"
+    },
+    {
+     "line": "down 14mm",
+     "by": "skill"
+    },
+    {
+     "line": "close gripper fully",
+     "by": "skill"
+    },
+    {
+     "line": "all the way up",
+     "by": "skill"
+    }
+   ]
   }
  },
  "notes": []
