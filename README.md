@@ -1,3 +1,9 @@
+# Run demo!
+
+```bash
+hk solve rack_ducanh
+```
+
 # Hebbian RUA hackathon
 
 Our rig for the Hebbian x Gemini Robotics and Physical AI Hackathon, built on the
