@@ -1,6 +1,7 @@
 """Goal poses Gemini hands to us: RUA's batched IK previews search the free coordinates, a lookup table keeps the answers."""
 
 import asyncio
+import dataclasses
 import itertools
 import json
 import math
@@ -116,6 +117,7 @@ class Goal:
     yaw: float | None = None
     floor: float | None = None
     point: str = "gap"
+    azimuth: float | None = None
 
     @classmethod
     def parse(cls, arguments: dict) -> "Goal":
@@ -162,6 +164,9 @@ class Goal:
                 None if self.yaw is None else round(math.degrees(self.yaw), 1),
                 None if self.floor is None else round(self.floor * 1000),
                 self.point,
+                None
+                if self.azimuth is None
+                else round(math.degrees(self.azimuth) / 2) * 2,
             ]
         )
 
@@ -187,6 +192,87 @@ def gap_offset(opening: float | None) -> float:
 def axis_x(quaternion: list[float]) -> list[float]:
     x, y, z, w = quaternion
     return [1 - 2 * (y * y + z * z), 2 * (x * y + z * w), 2 * (x * z - y * w)]
+
+
+def axis_z(quaternion: list[float]) -> list[float]:
+    x, y, z, w = quaternion
+    return [2 * (x * z + y * w), 2 * (y * z - x * w), 1 - 2 * (x * x + y * y)]
+
+
+def _plane(goal: Goal, tool: PoseDescription, joints: list[float]) -> Solution | None:
+    """Height extreme with pan and roll held, solved on the SO-101 model in joint space."""
+    from hackathon.skills import _Kinematics
+
+    kinematics = _Kinematics(joints, list(tool.position), list(tool.quaternion))
+    margin = math.radians(3)
+    limits = [(low + margin, high - margin) for low, high in kinematics.limits()]
+    pan, roll = joints[0], joints[4]
+    azimuth = math.atan2(tool.position[1], tool.position[0])
+    target = {
+        "down": (0.0, 0.0, -1.0),
+        "up": (0.0, 0.0, 1.0),
+        "out": (math.cos(azimuth), math.sin(azimuth), 0.0),
+    }.get(goal.look)
+
+    def alignment(total: float) -> float:
+        _, quaternion = kinematics.pose([pan, 0.0, 0.0, total, roll])
+        return sum(a * b for a, b in zip(axis_z(quaternion), target, strict=True))
+
+    if target is None:
+        total = joints[1] + joints[2] + joints[3]
+    else:
+        coarse = max(
+            (math.radians(degree) for degree in range(-360, 360)), key=alignment
+        )
+        total = max(
+            (coarse + math.radians(step / 10) for step in range(-10, 11)),
+            key=alignment,
+        )
+    floor = goal.floor if goal.floor is not None else RANGES["z"][0]
+    sign = 1.0 if goal.extreme == "highest" else -1.0
+
+    def best(
+        lifts: list[float], elbows: list[float]
+    ) -> tuple[float, list[float]] | None:
+        found = None
+        for lift in lifts:
+            for elbow in elbows:
+                for turn in (-math.tau, 0.0, math.tau):
+                    flex = total + turn - lift - elbow
+                    candidate = [pan, lift, elbow, flex, roll]
+                    if not all(
+                        low <= value <= high
+                        for value, (low, high) in zip(
+                            candidate[1:4], limits[1:4], strict=True
+                        )
+                    ):
+                        continue
+                    height = kinematics.pose(candidate)[0][2]
+                    if height < floor or kinematics.lowest_body(candidate) < 0.02:
+                        continue
+                    if found is None or sign * height > sign * found[0]:
+                        found = (height, candidate)
+        return found
+
+    def span(index: int, count: int) -> list[float]:
+        low, high = limits[index]
+        return [low + (high - low) * step / (count - 1) for step in range(count)]
+
+    found = best(span(1, 61), span(2, 61))
+    if found is None:
+        return None
+    step = (limits[1][1] - limits[1][0]) / 60
+    for _ in range(2):
+        _, around = found
+        lifts = [around[1] + step * k / 4 for k in range(-4, 5)]
+        elbows = [around[2] + step * k / 4 for k in range(-4, 5)]
+        found = best(lifts, elbows) or found
+        step /= 4
+    _, chosen = found
+    position, quaternion = kinematics.pose(chosen)
+    return Solution(
+        position, QuaternionOrientation(quaternion=quaternion), chosen, "plane", 0.0, 0
+    )
 
 
 def _down(position: list[float], tilt: float, yaw: float) -> GraspOrientation:
@@ -371,19 +457,33 @@ class Reacher:
             return [] if answer is None else [(position, answer)]
         axis, sign = EXTREMES[goal.extreme]
         index = AXES.index(axis)
-        grids = [
-            [fixed[other]]
-            if other in fixed
-            else [
-                _span(goal, other)[0]
-                + (_span(goal, other)[1] - _span(goal, other)[0])
-                * step
-                / (GRID[other] - 1)
-                for step in range(GRID[other])
+        if axis == "z" and goal.azimuth is not None:
+            low_x, high_x = RANGES["x"]
+            radii = [low_x + (high_x - low_x) * step / 13 for step in range(14)]
+            grids = [
+                [radius * math.cos(goal.azimuth) for radius in radii],
+                [radius * math.sin(goal.azimuth) for radius in radii],
             ]
-            for other in AXES
-            if other != axis
-        ]
+            in_plane = True
+        else:
+            in_plane = False
+        grids = (
+            grids
+            if in_plane
+            else [
+                [fixed[other]]
+                if other in fixed
+                else [
+                    _span(goal, other)[0]
+                    + (_span(goal, other)[1] - _span(goal, other)[0])
+                    * step
+                    / (GRID[other] - 1)
+                    for step in range(GRID[other])
+                ]
+                for other in AXES
+                if other != axis
+            ]
+        )
         low, high = _span(goal, axis)
         spacing = (high - low) / (SAMPLES - 1)
         values = [low + spacing * step for step in range(SAMPLES)]
@@ -394,7 +494,11 @@ class Reacher:
             others = iter(column)
             return [value if i == index else next(others) for i in range(3)]
 
-        columns = list(itertools.product(*grids))
+        columns = (
+            list(zip(*grids, strict=True))
+            if in_plane
+            else list(itertools.product(*grids))
+        )
         points = [(column, value) for column in columns for value in values]
         answers = await self._reachable(
             goal, [place(column, value) for column, value in points], yaw, quaternion
@@ -460,6 +564,7 @@ class Reacher:
         goal: Goal,
         tool: PoseDescription | None = None,
         opening: float | None = None,
+        joints: list[float] | None = None,
     ) -> Solution | str:
         """The verified pose for a goal from the tool pose now, or a given one, or why there is none."""
         started = time.perf_counter()
@@ -468,10 +573,26 @@ class Reacher:
             state = await self._station.arm(ARM).state()
             tool = state.tool
             opening = state.gripper_opening if opening is None else opening
+            joints = list(state.commanded_joints or state.measured_joints)
         if tool is None:
             return "the arm has no tool pose, is it enabled?"
         current = list(tool.position)
         yaw = goal.yaw if goal.yaw is not None else tool.orientation.jaw_yaw_radians
+        fixed_axes = dict(goal.fixed)
+        if (
+            goal.extreme in ("highest", "lowest")
+            and "x" not in fixed_axes
+            and "y" not in fixed_axes
+        ):
+            if joints is not None and goal.yaw is None and not goal.tilt:
+                planed = await asyncio.to_thread(_plane, goal, tool, joints)
+                if planed is not None:
+                    return dataclasses.replace(
+                        planed, milliseconds=(time.perf_counter() - started) * 1000
+                    )
+            goal = dataclasses.replace(
+                goal, azimuth=math.atan2(tool.position[1], tool.position[0])
+            )
         offset = gap_offset(opening) if goal.point == "gap" else 0.0
         key = goal.key(self._label)
         if offset:
@@ -575,16 +696,24 @@ class Reacher:
             summary["jaw_yaw_deg"] = round(
                 math.degrees(solution.orientation.jaw_yaw_radians)
             )
-        if goal.extreme is not None:
+        if solution.how == "plane":
+            summary["note"] = (
+                f"this is the {goal.extreme.replace('_', ' ')} pose in the arm's current "
+                "plane, base pan held; do not re-verify it"
+            )
+        elif goal.extreme is not None:
             summary["note"] = (
                 f"this is the {goal.extreme.replace('_', ' ')} pose the arm reaches for "
                 "this goal, searched over the workspace; do not re-verify it"
             )
         if self._lease is None:
             return True, {"status": "solved", **summary}
-        result = await self._lease.arm(ARM).move_to_pose(
-            solution.position, solution.orientation
-        )
+        if solution.how == "plane":
+            result = await self._lease.arm(ARM).move_to_joints(solution.joints)
+        else:
+            result = await self._lease.arm(ARM).move_to_pose(
+                solution.position, solution.orientation
+            )
         tool = (await self._station.arm(ARM).state()).tool
         summary["status"] = str(result.outcome)
         if result.detail:

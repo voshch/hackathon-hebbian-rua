@@ -860,6 +860,16 @@ class _Kinematics:
         body = self._data.xmat[self._body].reshape(3, 3).copy()
         return body, self._data.xpos[self._body] + body @ self._offset
 
+    def limits(self) -> list[tuple[float, float]]:
+        from hackathon.sim.scene import ARM_JOINTS
+
+        return [tuple(self._model.joint(name).range) for name in ARM_JOINTS]
+
+    def lowest_body(self, joints: list[float]) -> float:
+        """Height of the lowest moving body origin, in the station frame."""
+        self._frame(joints)
+        return float(min(self._data.xpos[2:, 2])) + float(self._shift[2])
+
     def pose(self, joints: list[float]) -> tuple[list[float], list[float]]:
         body, site = self._frame(joints)
         quaternion = self._numpy.zeros(4)
@@ -927,6 +937,9 @@ async def sequence(
         words = _words(line)
         skill = match(line)
         entry = learned.get(phrase(line))
+        reachable = _reach_goal(words)
+        if reachable is not None and _azimuthal(reachable[0]):
+            entry = None
         if entry is not None and not (skill is not None and skill.name in RELATIVE):
             target = list(entry["joints"])
             add(ActionSequenceMove(goal=ActionSequenceJointsMovement(joints=target)))
@@ -942,7 +955,7 @@ async def sequence(
             if goal["extreme"] == "lowest" and "x_mm" in goal:
                 goal["floor_mm"] = min(50.0, plan.tool.position[2] * 1000)
             solution = await reach.Reacher(station, None, key).solve(
-                reach.Goal.parse(goal), plan.tool, plan.opening
+                reach.Goal.parse(goal), plan.tool, plan.opening, plan.joints
             )
             if isinstance(solution, str):
                 raise ValueError(f"{line!r}: {solution}")
@@ -1318,6 +1331,15 @@ async def amend(key: str, words: list[str], station: StationClient) -> None:
     print(f"  new: {_degrees(joints)}{where}", flush=True)
 
 
+def _azimuthal(goal: dict) -> bool:
+    """A height extreme with x and y free, solved in the arm's current plane, so never learned."""
+    return (
+        goal.get("extreme") in ("highest", "lowest")
+        and "x_mm" not in goal
+        and "y_mm" not in goal
+    )
+
+
 async def perform(
     task: str,
     station: StationClient,
@@ -1339,6 +1361,9 @@ async def perform(
         forget(key, words[1:])
         return False
     learned = _learned().get(key, {}).get(phrase(task))
+    parsed_line = _reach_goal(words)
+    if learned is not None and parsed_line is not None and _azimuthal(parsed_line[0]):
+        learned = None
     parsed_skill = match(task)
     if (
         learned is not None
@@ -1369,6 +1394,7 @@ async def perform(
     parsed = _reach_goal(words)
     if parsed is not None:
         goal, named = parsed
+        named = named and not _azimuthal(goal)
         here = goal.pop("here", [])
         if here:
             tool = (await station.arm(ARM).state()).tool
