@@ -449,10 +449,10 @@ def _reach_goal(words: list[str]) -> tuple[dict, bool] | None:
     look = False
     looking = False
     for word in words:
-        if looking and word == "straight":
-            continue
         if looking and word == "down":
             look, looking = True, False
+            continue
+        if looking and (word == "straight" or word in table["words"]):
             continue
         looking = False
         if word in table["look"]:
@@ -473,6 +473,8 @@ def _reach_goal(words: list[str]) -> tuple[dict, bool] | None:
             intense = True
         elif word not in table["words"]:
             return None
+    if extreme is not None and look and not intense:
+        intense = True
     if extreme is not None and intense:
         orientation = "down" if look else table["natural"][extreme]
         return {"look": orientation, "extreme": extreme}, True

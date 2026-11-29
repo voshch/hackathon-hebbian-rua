@@ -72,9 +72,9 @@ name = "where"
 phrases = ["where", "where are you", "pose", "position", "status"]
 
 [reach]
-words = ["move", "go", "get", "the", "arm", "tool", "gripper", "camera", "as", "and", "then", "please", "to", "possible", "can", "you", "a", "it", "position", "pose", "way", "with", "while", "be", "is", "your", "yourself", "at", "point", "reach", "stretch", "extend", "straight"]
+words = ["move", "go", "get", "from", "the", "arm", "tool", "gripper", "camera", "as", "and", "then", "please", "to", "possible", "can", "you", "a", "it", "position", "pose", "way", "with", "while", "be", "is", "your", "yourself", "at", "point", "reach", "stretch", "extend", "straight"]
 intense = ["fully", "max", "maximum", "maximally", "possible", "far", "all", "most", "extreme", "completely", "entirely"]
-look = ["look", "looking", "aim", "aiming", "face", "facing", "pointing", "view", "see"]
+look = ["look", "looking", "aim", "aiming", "face", "facing", "point", "pointing", "view", "see"]
 bare = ["up", "upward", "upwards", "down", "downward", "downwards", "forward", "forwards", "ahead", "back", "backward", "backwards"]
 superlatives = { highest = "highest", top = "highest", lowest = "lowest", bottom = "lowest", farthest = "", furthest = "", farther = "", further = "" }
 
