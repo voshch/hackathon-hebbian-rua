@@ -344,7 +344,9 @@ JOG_PITCHES = (
     180,
     -180,
 )
-JOG_FRACTIONS = (0.9, 0.8, 0.7, 0.6, 0.5, 0.4, 0.3, 0.2, 0.1)
+JOG_RINGS_MM = (10, 20, 35, 50, 75, 100, 150)
+JOG_RING_STEPS = 12
+JOG_BISECTIONS = 5
 
 
 def _pitched(
@@ -368,88 +370,175 @@ def _pitched(
     )
 
 
-async def _jog_pose(
-    station: StationClient, tool: PoseDescription, delta: tuple[float, float, float]
-) -> tuple[float, GraspOrientation, str]:
-    """Fraction of the jog to run and the orientation nearest the current one that reaches it."""
-    solver = reach.Reacher(station, None, "jog")
-    for fractions in ((1.0,), JOG_FRACTIONS):
-        poses = []
-        for fraction in fractions:
-            target = [
-                a + fraction * b for a, b in zip(tool.position, delta, strict=True)
+def _side_axes(
+    start: list[float], unit: list[float]
+) -> tuple[list[float], list[float]]:
+    """Two directions perpendicular to the jog, the first radial or vertical."""
+    if abs(unit[2]) > 0.9:
+        outward = math.atan2(start[1], start[0])
+        first = [math.cos(outward), math.sin(outward), 0.0]
+    else:
+        first = [0.0, 0.0, 1.0]
+    along = sum(a * b for a, b in zip(first, unit, strict=True))
+    first = [a - along * b for a, b in zip(first, unit, strict=True)]
+    norm = math.hypot(*first)
+    first = [value / norm for value in first]
+    second = [
+        unit[1] * first[2] - unit[2] * first[1],
+        unit[2] * first[0] - unit[0] * first[2],
+        unit[0] * first[1] - unit[1] * first[0],
+    ]
+    return first, second
+
+
+async def _reaching(
+    solver: reach.Reacher,
+    tool: PoseDescription,
+    targets: list[list[float]],
+    drifts: list[float],
+) -> tuple[int, GraspOrientation, float, float] | None:
+    """The cheapest reachable target: drift mm plus tilt deg plus a quarter of the yaw turn."""
+    poses = []
+    for index, target in enumerate(targets):
+        base = _turned(tool, target)
+        seen: list[list[float]] = []
+        for pitch in JOG_PITCHES:
+            orientation = _pitched(base, target, pitch)
+            approach = list(orientation.approach.root)
+            if any(math.dist(approach, other) < 1e-3 for other in seen):
+                continue
+            seen.append(approach)
+            poses.append((index, pitch, target, orientation))
+    projections = await solver._preview(
+        [(target, orientation) for _, _, target, orientation in poses]
+    )
+    best: tuple[float, int, GraspOrientation, float, float] | None = None
+
+    def consider(
+        index: int, orientation: GraspOrientation, pitch: float, turn: float
+    ) -> None:
+        nonlocal best
+        cost = drifts[index] + abs(pitch) + abs(turn) / 4
+        if best is None or cost < best[0]:
+            best = (cost, index, orientation, pitch, turn)
+
+    options: list[list[float]] = []
+    for (index, pitch, target, orientation), projection in zip(
+        poses, projections, strict=True
+    ):
+        if reach._within(projection):
+            consider(index, orientation, pitch, 0.0)
+        outward = math.atan2(target[1], target[0])
+        yaws = [
+            reach._pick_yaw(projection, orientation.jaw_yaw_radians)
+            if projection is not None
+            else None
+        ] + [outward + turn * math.pi / 2 for turn in (0, 2, 1, 3)]
+        kept: list[float] = []
+        for yaw in yaws:
+            if yaw is None:
+                continue
+            yaw %= math.tau
+            if all(reach._circular(yaw, other) > math.radians(1) for other in kept):
+                kept.append(yaw)
+        options.append(kept)
+    for attempt in range(5):
+        if best is not None and best[0] <= 10:
+            break
+        retries = [
+            (pose, yaws[attempt])
+            for pose, yaws in zip(poses, options, strict=True)
+            if attempt < len(yaws)
+            and (best is None or drifts[pose[0]] + abs(pose[1]) < best[0])
+        ]
+        if not retries:
+            break
+        second = await solver._preview(
+            [
+                (
+                    target,
+                    GraspOrientation(
+                        approach=orientation.approach, jaw_yaw_radians=yaw
+                    ),
+                )
+                for (_, _, target, orientation), yaw in retries
             ]
-            base = _turned(tool, target)
-            seen: list[list[float]] = []
-            for pitch in JOG_PITCHES:
-                orientation = _pitched(base, target, pitch)
-                approach = list(orientation.approach.root)
-                if any(math.dist(approach, other) < 1e-3 for other in seen):
-                    continue
-                seen.append(approach)
-                poses.append((fraction, pitch, target, orientation))
-        projections = await solver._preview(
-            [(target, orientation) for _, _, target, orientation in poses]
         )
-        options: list[list[float]] = []
-        for (fraction, pitch, target, orientation), projection in zip(
-            poses, projections, strict=True
+        for ((index, pitch, _, orientation), yaw), projection in zip(
+            retries, second, strict=True
         ):
             if reach._within(projection):
-                return fraction, orientation, _jog_note(fraction, pitch, 0.0)
-            outward = math.atan2(target[1], target[0])
-            yaws = [
-                reach._pick_yaw(projection, orientation.jaw_yaw_radians)
-                if projection is not None
-                else None
-            ] + [outward + turn * math.pi / 2 for turn in (0, 2, 1, 3)]
-            kept: list[float] = []
-            for yaw in yaws:
-                if yaw is None:
-                    continue
-                yaw %= math.tau
-                if all(reach._circular(yaw, other) > math.radians(1) for other in kept):
-                    kept.append(yaw)
-            options.append(kept)
-        for attempt in range(5):
-            retries = [
-                (pose, yaws[attempt])
-                for pose, yaws in zip(poses, options, strict=True)
-                if attempt < len(yaws)
+                turn = math.degrees(
+                    (yaw - orientation.jaw_yaw_radians + math.pi) % math.tau - math.pi
+                )
+                consider(
+                    index,
+                    GraspOrientation(
+                        approach=orientation.approach, jaw_yaw_radians=yaw
+                    ),
+                    pitch,
+                    turn,
+                )
+    return None if best is None else (best[1], best[2], best[3], best[4])
+
+
+JOG_DRIFTS = [0.0] + [float(r) for r in JOG_RINGS_MM for _ in range(JOG_RING_STEPS)]
+
+
+def _drifted(start: list[float], unit: list[float], size: float) -> list[list[float]]:
+    """The jog target, then the same height along the jog with growing sideways drift."""
+    first, second = _side_axes(start, unit)
+    center = [a + size * b for a, b in zip(start, unit, strict=True)]
+    targets = [center]
+    for radius in JOG_RINGS_MM:
+        for step in range(JOG_RING_STEPS):
+            angle = math.tau * step / JOG_RING_STEPS
+            offset = [
+                radius / 1000 * (math.cos(angle) * a + math.sin(angle) * b)
+                for a, b in zip(first, second, strict=True)
             ]
-            if not retries:
-                break
-            second = await solver._preview(
-                [
-                    (
-                        target,
-                        GraspOrientation(
-                            approach=orientation.approach, jaw_yaw_radians=yaw
-                        ),
-                    )
-                    for (_, _, target, orientation), yaw in retries
-                ]
+            targets.append([c + o for c, o in zip(center, offset, strict=True)])
+    return targets
+
+
+async def _jog_pose(
+    station: StationClient, tool: PoseDescription, delta: tuple[float, float, float]
+) -> tuple[list[float], GraspOrientation, str, float]:
+    """Target, orientation and note for a jog; the asked axis wins over position off it."""
+    solver = reach.Reacher(station, None, "jog")
+    start = list(tool.position)
+    size = math.hypot(*delta)
+    unit = [value / size for value in delta]
+    found = await _reaching(solver, tool, _drifted(start, unit, size), JOG_DRIFTS)
+    fraction = 1.0
+    if found is None:
+        low, high = 0.0, 1.0
+        for _ in range(JOG_BISECTIONS):
+            middle = (low + high) / 2
+            trial = await _reaching(
+                solver, tool, _drifted(start, unit, middle * size), JOG_DRIFTS
             )
-            for ((fraction, pitch, _, orientation), yaw), projection in zip(
-                retries, second, strict=True
-            ):
-                if reach._within(projection):
-                    turn = math.degrees(
-                        (yaw - orientation.jaw_yaw_radians + math.pi) % math.tau
-                        - math.pi
-                    )
-                    return (
-                        fraction,
-                        GraspOrientation(
-                            approach=orientation.approach, jaw_yaw_radians=yaw
-                        ),
-                        _jog_note(fraction, pitch, turn),
-                    )
-    return 0.0, _turned(tool, list(tool.position)), "no part of that jog is reachable"
+            if trial is None:
+                high = middle
+            else:
+                low, found = middle, trial
+        fraction = low
+    if found is None:
+        return start, _turned(tool, start), "no part of that jog is reachable", 0.0
+    index, orientation, pitch, turn = found
+    target = _drifted(start, unit, fraction * size)[index]
+    along = [a + fraction * size * b for a, b in zip(start, unit, strict=True)]
+    drift = [(t - a) * 1000 for t, a in zip(target, along, strict=True)]
+    return target, orientation, _jog_note(fraction, pitch, turn, drift), fraction
 
 
-def _jog_note(fraction: float, pitch: float, turn: float) -> str:
+def _jog_note(fraction: float, pitch: float, turn: float, drift: list[float]) -> str:
     changes = []
+    if math.hypot(*drift) >= 1:
+        changes.append(
+            f"drifted ({drift[0]:+.0f}, {drift[1]:+.0f}, {drift[2]:+.0f}) mm off the "
+            "line"
+        )
     if pitch:
         changes.append(f"tilted the jaws {pitch:+.0f} deg")
     if abs(turn) >= 1:
@@ -572,8 +661,9 @@ async def run(skill: Skill, station: StationClient, lease: Lease) -> bool:
             raise RuntimeError("the arm has no tool pose, is it enabled?")
         _last_jog_mm = math.hypot(*skill.delta) * 1000
         start = list(tool.position)
-        fraction, orientation, note = await _jog_pose(station, tool, skill.delta)
-        target = [a + fraction * b for a, b in zip(start, skill.delta, strict=True)]
+        target, orientation, note, fraction = await _jog_pose(
+            station, tool, skill.delta
+        )
         if note:
             print(f"  {note}", flush=True)
         result = (
