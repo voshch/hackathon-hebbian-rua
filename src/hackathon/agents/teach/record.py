@@ -17,7 +17,7 @@ GRIPPER_STEADY = 0.015
 MOVED_MM = 3.0
 TURNED_DEGREES = 3.0
 GRIPPER_CHANGED = 0.05
-PREGRASP_MM = 30.0
+PREGRASP_MM = 20.0
 
 
 @dataclass(frozen=True)
@@ -144,33 +144,52 @@ def _opens(previous: Key, key: Key) -> bool:
     return key.opening > previous.opening + GRIPPER_CHANGED
 
 
+def _relative(key: Key, grasp: Key, opening: float) -> kb.RelativePose:
+    return kb.RelativePose(
+        above_grasp_mm=round(key.position_mm[2] - grasp.position_mm[2], 1),
+        beside_grasp_mm=round(math.dist(key.position_mm[:2], grasp.position_mm[:2]), 1),
+        above_table_mm=round(key.position_mm[2], 1),
+        gripper=round(opening, 2),
+    )
+
+
 def relative(keys: list[Key]) -> list[kb.RelativePose]:
-    """Rest points from the last one well above the grasp, relative to where the jaws first closed (else opened, else the last one)."""
+    """Rest points relative to the grasp that held, merged into one hover, one descent, a full close and the lift.
+
+    The grasp that held is the last close. Without a close, the points run from the last one well above where the jaws opened, else the last one, unmerged.
+    """
     if not keys:
         return []
     pairs = list(itertools.pairwise(keys))
-    point = next(
-        (index + 1 for index, (a, b) in enumerate(pairs) if _closes(a, b)),
-        next(
+    closes = [index for index, (a, b) in enumerate(pairs) if _closes(a, b)]
+    if not closes:
+        point = next(
             (index + 1 for index, (a, b) in enumerate(pairs) if _opens(a, b)),
             len(keys) - 1,
-        ),
-    )
-    grasp = keys[point]
-    above = [
-        i
-        for i in range(point)
-        if keys[i].position_mm[2] >= grasp.position_mm[2] + PREGRASP_MM
-    ]
-    start = above[-1] if above else 0
-    return [
-        kb.RelativePose(
-            above_grasp_mm=round(key.position_mm[2] - grasp.position_mm[2], 1),
-            beside_grasp_mm=round(
-                math.dist(key.position_mm[:2], grasp.position_mm[:2]), 1
-            ),
-            above_table_mm=round(key.position_mm[2], 1),
-            gripper=round(key.opening, 2),
         )
-        for key in keys[start:]
+        grasp = keys[point]
+        above = [
+            i
+            for i in range(point)
+            if keys[i].position_mm[2] >= grasp.position_mm[2] + PREGRASP_MM
+        ]
+        start = above[-1] if above else 0
+        return [_relative(key, grasp, key.opening) for key in keys[start:]]
+    grasp = keys[closes[-1]]
+    before = keys[: closes[-1] + 1]
+    opening = max(key.opening for key in before)
+    hovers = [
+        key
+        for key in before
+        if key.position_mm[2] >= grasp.position_mm[2] + PREGRASP_MM
     ]
+    poses = []
+    if hovers:
+        poses.append(_relative(hovers[-1], grasp, opening))
+    poses.append(_relative(grasp, grasp, opening))
+    poses.append(_relative(grasp, grasp, 0.0))
+    after = keys[closes[-1] + 2 :]
+    if after:
+        lift = max(after, key=lambda key: key.position_mm[2])
+        poses.append(_relative(lift, grasp, 0.0))
+    return poses

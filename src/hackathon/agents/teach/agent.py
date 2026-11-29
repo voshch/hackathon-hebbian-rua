@@ -147,7 +147,8 @@ class Teach(Simple):
             + "\n".join(typed or ["none"])
             + "\nRobot tool calls and outcomes:\n"
             + "\n".join(lines or ["none"])
-            + "\nTool rest points in order, relative to where the jaws closed:\n"
+            + "\nTool rest points, merged into one hover, one descent to the grasp "
+            "height that held, a full close and the lift, relative to that grasp:\n"
             + "\n".join(rests or ["none"])
             + "\nThe image is the wrist camera now. Write conditioning so the next run "
             "of this task on this object goes straight through without exploring. "
@@ -158,8 +159,11 @@ class Teach(Simple):
             "hold. where: where on the object that is. approach: from which side and "
             "direction, jaw orientation relative to the object, any tilt. grip: how "
             "wide to open and how hard to close. checklist: ordered short imperative "
-            "steps with relative numbers (mm above the grasp point or the table, "
-            "gripper opening). pitfalls: what went wrong or nearly did."
+            "steps with relative numbers (mm above the grasp point and the table, "
+            "gripper opening): one positioning over the grasp spot, one descent to "
+            "the grasp height that held, a full close, the lift; fold retries and "
+            "small corrections into those steps instead of listing them. pitfalls: "
+            "what went wrong or nearly did, e.g. a grasp height that held poorly."
         )
         response = await self.context.gemini.generate(
             [types.Part.from_bytes(data=jpeg, mime_type="image/jpeg"), prompt],

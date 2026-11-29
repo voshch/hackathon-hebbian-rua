@@ -67,8 +67,9 @@ def key(name: str) -> str:
 
 
 def task_key(task: str, thing: str) -> str:
-    """Key for a task on a thing, without the thing's own name: "pick up the fork" -> pick_up."""
+    """Key for a task on a thing, without the thing's own name: "pick up the fork" -> pick."""
     words = re.sub(rf"_((the|a|an)_)?{key(thing)}_", "_", f"_{key(task)}_")
+    words = re.sub(r"^_pick_up_", "_pick_", words)
     return words.strip("_") or key(task)
 
 
@@ -82,7 +83,13 @@ def objects() -> list[str]:
 
 def load_object(name: str) -> ObjectEntry | None:
     path = _path(name)
-    return ObjectEntry.model_validate_json(path.read_text()) if path.is_file() else None
+    if not path.is_file():
+        return None
+    entry = ObjectEntry.model_validate_json(path.read_text())
+    entry.tasks = {
+        task_key(task, entry.name): item for task, item in entry.tasks.items()
+    }
+    return entry
 
 
 def save(entry: ObjectEntry) -> Path:
@@ -107,7 +114,8 @@ def mentioned(text: str) -> list[ObjectEntry]:
 def _pose(pose: RelativePose) -> str:
     return (
         f"{pose.above_grasp_mm:+.0f} mm above the grasp point, "
-        f"{pose.beside_grasp_mm:.0f} mm beside it, gripper {pose.gripper:.2f}"
+        f"{pose.beside_grasp_mm:.0f} mm beside it, {pose.above_table_mm:.0f} mm "
+        f"above the table, gripper {pose.gripper:.2f}"
     )
 
 
