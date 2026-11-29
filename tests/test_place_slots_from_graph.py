@@ -38,3 +38,18 @@ def test_a_standing_plate_makes_its_slot_occupied() -> None:
     occupied = {slot.slot_id: slot.occupied for slot in slot_poses(graph)}
     assert occupied["upper_slot_0"]
     assert not occupied["upper_slot_1"]
+
+
+def test_a_plate_with_an_unknown_lean_still_takes_its_slot() -> None:
+    from hackathon.observe import unsure
+
+    graph = SceneGraph(dish_rack_places(scenario.load("dish_rack")))
+    slot = graph.place("rack.slot_4")
+    plate = Item(
+        "", "dish", 0.40, -0.40, 0.30, upright=True, length=0.14, top=(0.5, 0, 0.8)
+    )
+    unsure(plate, slot, 0.14)
+    graph.observe([plate])
+    dish = next(iter(graph.items.values()))
+    assert graph.place_of(dish) == slot
+    assert {s.slot_id: s.occupied for s in slot_poses(graph)}["upper_slot_3"]

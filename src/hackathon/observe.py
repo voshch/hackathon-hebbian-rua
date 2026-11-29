@@ -35,7 +35,14 @@ from hackathon import real_rack
 from hackathon.camera import Camera
 from hackathon.lean import Standing, annotate, standing_plates
 from hackathon.rehearse import ARM
-from hackathon.scene_graph import CUTLERY, MATCH_METERS, Item, SceneGraph, kind_of
+from hackathon.scene_graph import (
+    CUTLERY,
+    MATCH_METERS,
+    Item,
+    Place,
+    SceneGraph,
+    kind_of,
+)
 from hackathon.sim.assets import so101_directory
 
 POSES = Path(__file__).with_name("observe_poses.toml")
@@ -189,7 +196,8 @@ async def observe(
     for item, fitted, index in best.values():
         lean = f"lean {fitted.lean:+.1f} deg"
         if fitted.error > MAX_FIT_PX:  # the box fits no pose: likely half hidden
-            item.top, lean = None, "lean unknown"
+            unsure(item, fitted.slot, plate[0])
+            lean = "lean unknown"
         print(
             f"  camera ({frames[index][0]}): plate standing in {fitted.slot.name},"
             f" {lean} (box fit {fitted.error:.1f} px)",
@@ -204,6 +212,14 @@ async def observe(
         flush=True,
     )
     return [f"{step:02d}_{name}.jpg" for name, _, _ in frames]
+
+
+def unsure(item: Item, slot: Place, diameter: float) -> None:
+    """A plate whose box fits no pose: keep it in its slot, upright, lean unknown,
+    so the slot still counts as taken."""
+    item.x, item.y = slot.x, slot.y
+    item.z = slot.z_lo + 0.01 + diameter / 2
+    item.top = None
 
 
 async def _rehome(hand: object) -> None:

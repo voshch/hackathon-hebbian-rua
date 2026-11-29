@@ -5,6 +5,8 @@ hk observe save NAME    save the arm's current pose under NAME (replaces NAME)
 hk observe poses        list the saved poses
 """
 
+import json
+
 from hackathon.agent import Agent
 from hackathon.observe import load_poses, observe, save_pose
 from hackathon.rehearse import ARM
@@ -42,10 +44,20 @@ class Observe(Agent):
         scenario = context.scenario
         sim_rack = scenario is not None and scenario.name.startswith("dish_rack")
         graph = SceneGraph(dish_rack_places(scenario) if sim_rack else [])  # type: ignore[arg-type]
-        await observe(context, graph, plate=SIM_PLATE if sim_rack else None)
+        frames = await observe(context, graph, plate=SIM_PLATE if sim_rack else None)
         print(graph.describe())
         move = graph.next_move()
         print(f"next move: {None if move is None else (move[0].id, move[1].name)}")
+        entry = {  # one step for hk watch's steps table and graph panel
+            "step": 1,
+            "frame": frames[-1] if frames else None,
+            "graph": graph.describe(),
+            "facts": graph.relations(),
+            "move": None if move is None else [move[0].id, move[1].name],
+            "outcome": "observed",
+        }
+        with (context.record / "steps.jsonl").open("a") as out:
+            out.write(json.dumps(entry) + "\n")
 
 
 AGENT = Observe
