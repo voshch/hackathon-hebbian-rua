@@ -7,50 +7,62 @@
   "pick": {
    "task": "pick",
    "mode": "guided",
-   "grab": "the joint where the handle meets the metal",
-   "where": "at the transition between the dark brown handle and the silver metal neck",
-   "approach": "straight down from above, with jaws oriented perpendicular to the fork's length",
-   "grip": "open fully, lower to the grasp height, then close fully (0.0)",
+   "grab": "the brown handle",
+   "where": "on the upper part of the handle, just below where it meets the silver metal collar",
+   "approach": "from straight above, looking down, with the jaws oriented perpendicular to the long axis of the handle",
+   "grip": "open to 0.25 before lowering, then close to 0.09 to hold the handle firmly",
    "checklist": [
-    "Open the gripper fully and hover 31 mm above the grasp spot (50 mm above the table) over the joint where the handle meets the metal, jaws perpendicular to the fork's length.",
-    "Lower straight down 31 mm to the grasp height, 19 mm above the table.",
-    "Close the gripper fully.",
-    "Lift straight up 64 mm (83 mm above the table)."
+    "Face the fork from above, about 77 mm above the table.",
+    "Move directly over the handle near the metal collar, about 46 mm above the table, turn the jaws so the closing axis is perpendicular to the handle, and open them to 0.25.",
+    "Lower straight down to 20 mm above the table so the jaws straddle the handle.",
+    "Close the gripper to 0.09 to grasp the handle.",
+    "Lift straight up."
    ],
    "pitfalls": [
-    "Starting too high (100 mm) can be unreachable; hover about 50 mm above the table.",
-    "Closing at table height (6 mm) only reaches 0.28 to 0.32 and holds poorly; close at 19 mm above the table instead.",
-    "Ensure the jaws are perpendicular to the fork before lowering."
+    "Stop the descent at 20 mm above the table, lower (15 mm) is too far.",
+    "Align the jaws perpendicular to the handle in one turn before lowering, not in small steps."
    ],
    "poses": [
     {
-     "above_grasp_mm": 30.9,
+     "above_grasp_mm": 57.0,
      "beside_grasp_mm": 0.0,
-     "above_table_mm": 49.8,
-     "gripper": 1.0
+     "above_table_mm": 76.6,
+     "gripper": 0.01
+    },
+    {
+     "above_grasp_mm": 26.1,
+     "beside_grasp_mm": 0.0,
+     "above_table_mm": 45.7,
+     "gripper": 0.25
     },
     {
      "above_grasp_mm": 0.0,
      "beside_grasp_mm": 0.0,
-     "above_table_mm": 18.9,
-     "gripper": 1.0
+     "above_table_mm": 19.6,
+     "gripper": 0.25
     },
     {
      "above_grasp_mm": 0.0,
      "beside_grasp_mm": 0.0,
-     "above_table_mm": 18.9,
-     "gripper": 0.0
+     "above_table_mm": 19.6,
+     "gripper": 0.09
     },
     {
-     "above_grasp_mm": 63.8,
+     "above_grasp_mm": 15.4,
      "beside_grasp_mm": 0.0,
-     "above_table_mm": 82.7,
-     "gripper": 0.0
+     "above_table_mm": 35.0,
+     "gripper": 0.09
+    },
+    {
+     "above_grasp_mm": 512.5,
+     "beside_grasp_mm": 0.0,
+     "above_table_mm": 532.1,
+     "gripper": 0.09
     }
    ],
    "source": "real",
-   "recorded": "2026-11-29T05:35:23",
-   "kept": 1
+   "recorded": "2026-11-29T05:45:56",
+   "kept": 2
   }
  },
  "notes": []
