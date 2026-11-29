@@ -11,8 +11,8 @@ frame at each, and builds a scene graph from them. The graph holds:
 Agents get the same graph by calling `observe()` from Python. yinasaurus's place
 agent reads it with `--slots-from=teammate`.
 
-One observe with two poses takes about 10 s and makes 4 Gemini calls
-(gemini-4-hydrogen, about $0.03). observe's own calls run at low thinking; at the
+One observe with the three saved poses takes about 12 s and makes 6 Gemini calls
+(gemini-4-hydrogen, about $0.04). observe's own calls run at low thinking; at the
 model's default thinking the same observe took 110 s.
 
 ## 1. Start a stack
@@ -40,6 +40,7 @@ hk observe poses
 
 ```text
 over_tray: [0.0, -1.2997, 0.69, 1.6573, -1.5221]
+tray_left: [-1.0, -1.1, 0.1, 1.6, -1.52]
 front: [0.3, -1.72, 0.24, 1.6, -1.52]
 ```
 
@@ -49,6 +50,7 @@ Joints are radians: pan, shoulder lift, elbow, wrist flex, wrist roll.
 | Pose | What it sees |
 |---|---|
 | `over_tray` | low over the tray, camera looking down: the items in the middle of the tray |
+| `tray_left` | camera 0.29 m up looking down over the left of the tray: cutlery, cups, bowls, the deep bowl in front of the tray |
 | `front` | arm leaned back, camera 0.30 m up looking forward and down: the far half of the tray and the rack's slots |
 
 To add or replace a pose, jog the arm to it (the web viewer, `hk solve -i`, or by
@@ -232,3 +234,5 @@ When the graph has no slots yet, observe finds the rack itself:
 | `lean unknown (box fit N px)` | The plate is mostly hidden, often behind another plate. Its slot still counts as taken. Add a higher rack pose. |
 | Nothing found, extra Gemini calls | Check `hk status`: the stack may be on another scenario, such as `blocks`. |
 | `Gemini: 504` | The model timed out; the call is retried twice. Run again. |
+| `missing(item, not seen since look N)` | The camera saw it before but not in the latest look: it was moved, taken or hidden. `next_move` skips it; a later sighting near the same place brings it back. |
+| `<dish>: not seen in its slot any more, dropped` | A plate the graph had in a slot was not there in a look that saw that slot. If it lies elsewhere, the next look adds it again. |

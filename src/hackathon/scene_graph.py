@@ -308,6 +308,12 @@ class SceneGraph:
         upright_ok = item.upright or item.kind not in UPRIGHT_KINDS
         return place is not None and place.group == group and upright_ok
 
+    def missing(self, item: Item) -> bool:
+        """The camera saw the item before but not in the latest look: it was moved,
+        taken, or is hidden. Its last place is kept; a later sighting there brings
+        it back under the same id."""
+        return item.source == "camera" and 0 < item.seen < self.look
+
     def unmet(self) -> list[Item]:
         """Items not yet where the goal wants them, in picking order."""
         rank = {kind: index for index, kind in enumerate(ORDER)}
@@ -325,7 +331,8 @@ class SceneGraph:
         """The item to move next and its free destination, or None when nothing can go.
 
         A held item comes first; otherwise the first unmet item that nothing rests on,
-        that has not failed MAX_ATTEMPTS times, and whose destination has room.
+        that has not failed MAX_ATTEMPTS times, that the latest look saw (see
+        `missing`), and whose destination has room.
         `reach` returns why the arm cannot do a move ("" when it can); such an item
         is marked blocked with that reason and skipped, and checked again next call.
         """
@@ -335,6 +342,9 @@ class SceneGraph:
         for item in candidates:
             item.blocked = ""
             if item.attempts >= MAX_ATTEMPTS or self.covered(item):
+                continue
+            if self.missing(item):
+                item.blocked = f"not seen since look {item.seen}"
                 continue
             group = DESTINATIONS[item.kind]
             for place in self.places:
@@ -354,6 +364,8 @@ class SceneGraph:
                 continue
             place = self.place_of(item)
             facts.append(("in", item.id, place.name if place else "table"))
+            if self.missing(item):
+                facts.append(("missing", item.id, f"not seen since look {item.seen}"))
             if item.kind in UPRIGHT_KINDS and item.upright:
                 facts.append(("is", item.id, "upright"))
             facts.extend(

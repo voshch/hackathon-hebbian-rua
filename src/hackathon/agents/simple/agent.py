@@ -15,6 +15,7 @@ from hackathon.observe import observe
 from hackathon.rehearse import ARM
 from hackathon.scene_graph import SceneGraph, dish_rack_places
 from hackathon.spinner import activity
+from hackathon.watch import teed
 
 TURNS_PER_INSTRUCTION = 20
 OUTCOME_KEYS = ("status", "state", "outcome", "detail", "reason", "advice", "error")
@@ -81,6 +82,7 @@ SCENE = RobotToolSpec(
 SIM_PLATE = (0.140, 0.008)
 
 SOLO = {FINISH.name, reach.SPEC.name, SCENE.name}
+SCENE_COMMANDS = ("/scene", "/observe")  # typed in hk solve -i: look, no Gemini turn
 
 
 class FinishingRobotTools(RobotTools):
@@ -242,6 +244,17 @@ class Simple(Agent):
             else {"item": str(move[0]), "place": move[1].name},
         }
 
+    async def _scene_command(self) -> None:
+        """`/scene` in `hk solve -i`: look and print the graph without asking Gemini
+        what to do, and leave the result in the conversation for the next line."""
+        data = await self._scene()
+        print(data["graph"], flush=True)
+        print(f"next move: {data['next_move']}", flush=True)
+        text = "Scene graph from /scene, just now:\n" + json.dumps(data)
+        self._history.append(
+            types.Content(role="user", parts=[types.Part.from_text(text=text)])
+        )
+
     async def _observe(self, tools: GeminiRobotTools) -> None:
         if self._latest_view is not None:
             latest = self._history[self._latest_view]
@@ -270,6 +283,13 @@ class Simple(Agent):
                 print(f"  {status}: {line}" if line else f"  {status}", flush=True)
 
     async def solve(self, task: str) -> None:
+        with teed(self.context.record / "output.log"):  # what hk watch shows
+            await self._solve(task)
+
+    async def _solve(self, task: str) -> None:
+        if task.strip() in SCENE_COMMANDS:
+            await self._scene_command()
+            return
         robot, tools, config = await self._connect()
         robot.finish_reason = None
         robot.finish_remember = False

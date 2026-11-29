@@ -69,7 +69,11 @@ class RackDucanh(Agent):
             raise RuntimeError(
                 "rack_ducanh runs on the dish_rack simulation: hk scenario dish_rack"
             )
-        graph = SceneGraph(dish_rack_places(context.scenario))
+        # One graph per session: in hk solve -i it remembers across lines.
+        if getattr(self, "_graph", None) is None:
+            self._graph = SceneGraph(dish_rack_places(context.scenario))
+            self._steps = 0
+        graph = self._graph
         hand = context.lease.arm(ARM)
         self._hand = hand
         log = context.record / "steps.jsonl"
@@ -77,7 +81,8 @@ class RackDucanh(Agent):
         if "look" in context.args:
             await self._look_only(graph, log)
             return
-        for step in range(1, MAX_STEPS + 1):
+        for step in range(self._steps + 1, self._steps + MAX_STEPS + 1):
+            self._steps = step
             frame = await self._look(graph, step)
             move = graph.next_move(self._reach)
             entry: dict[str, object] = {

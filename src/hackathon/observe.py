@@ -10,9 +10,10 @@ goes to Gemini at once, so answers arrive while the arm moves on and goes home:
 - on the real rack, when the graph has no slots yet: where loops 1 and 6 stand,
   which places the rack (`hackathon.real_rack.places`) and measures its pitch.
 
-Sightings from several frames are merged (one per item, the one seen nearest its
-frame's centre; one fit per slot, the best one), then matched into the graph, which
-keeps what it knew before. Frames, fits and the graph are written to the record.
+Sightings from several frames are merged (one per item, the one seen most from
+above; one fit per slot, the best one), then matched into the graph, which keeps
+what it knew before. A standing dish this look should have seen in its slot and did
+not is dropped. Frames, fits and the graph are written to the record.
 """
 
 import asyncio
@@ -55,6 +56,7 @@ PLANE_Z = {"plate": 0.02, "dish": 0.02, "bowl": 0.04, "cup": 0.06, "other": 0.04
 HANDLE_Z = 0.013
 RACK_MARGIN = 0.01  # sightings this close to a slot, basket or caddy belong to the rack
 FRAME_Z = 0.005  # the real rack's wire frame on the table
+JAWS_FRACTION = 0.25  # the yellow jaws cover about the bottom quarter of a frame
 # A plate fit worse than this (pixels of box mismatch) keeps its slot but not its lean.
 MAX_FIT_PX = 20.0
 
@@ -160,26 +162,39 @@ async def observe(
     wrist = await wrist_camera(station)
     plate = plate or real_rack.PLATE
     frames: list[tuple[str, bytes, Camera]] = []
-    items: list[asyncio.Task] = []
-    for name, joints in load_poses():
-        moved = await hand.move_to_joints(joints, max_joint_speed=SPEED)
-        if not moved.completed:
-            raise RuntimeError(f"cannot reach the {name} pose: {moved.detail}")
-        await asyncio.sleep(SETTLE_SECONDS)
-        state = await station.arm(ARM).state()
-        camera = Camera.on_arm(arm_model(), list(state.measured_joints[:5]))
-        jpeg = (await station.camera_jpeg(wrist)).jpeg
-        (record / f"{step:02d}_{name}.jpg").write_bytes(jpeg)
-        frames.append((name, jpeg, camera))
-        items.append(asyncio.create_task(_items(gemini, jpeg, camera)))
-    going_home = asyncio.create_task(home() if home else _rehome(hand))
-    if not graph.slots():
-        await _place_rack(gemini, graph, frames)
-    fits = await asyncio.gather(
-        *(standing_plates(gemini, jpeg, cam, graph, *plate) for _, jpeg, cam in frames)
-    )
-    sightings = [pair for found in await asyncio.gather(*items) for pair in found]
-    await going_home
+    # Background work (Gemini calls, the move home) is cancelled with this call:
+    # in `hk solve -i`, Ctrl-C stops a line but the session's loop goes on.
+    pending: list[asyncio.Task] = []
+    try:
+        for name, joints in load_poses():
+            moved = await hand.move_to_joints(joints, max_joint_speed=SPEED)
+            if not moved.completed:
+                raise RuntimeError(f"cannot reach the {name} pose: {moved.detail}")
+            await asyncio.sleep(SETTLE_SECONDS)
+            state = await station.arm(ARM).state()
+            camera = Camera.on_arm(arm_model(), list(state.measured_joints[:5]))
+            jpeg = (await station.camera_jpeg(wrist)).jpeg
+            (record / f"{step:02d}_{name}.jpg").write_bytes(jpeg)
+            frames.append((name, jpeg, camera))
+            pending.append(asyncio.create_task(_items(gemini, jpeg, camera)))
+        going_home = asyncio.create_task(home() if home else _rehome(hand))
+        pending.append(going_home)
+        if not graph.slots():
+            await _place_rack(gemini, graph, frames)
+        fits = await asyncio.gather(
+            *(
+                standing_plates(gemini, jpeg, cam, graph, *plate)
+                for _, jpeg, cam in frames
+            )
+        )
+        sightings = [
+            pair for found in await asyncio.gather(*pending[:-1]) for pair in found
+        ]
+        await going_home
+    except BaseException:
+        for task in pending:
+            task.cancel()
+        raise
 
     best: dict[str, tuple[Item, Standing, int]] = {}
     for index, found in enumerate(fits):
@@ -205,6 +220,8 @@ async def observe(
         )
     seen = [item for item in unique(sightings) if not _in_rack(graph, item)]
     graph.observe(seen + [item for item, _, _ in best.values()])
+    for gone in not_in_view_slots(graph, frames, plate[0]):
+        print(f"  {gone}: not seen in its slot any more, dropped", flush=True)
     (record / f"{step:02d}_graph.json").write_text(graph.to_json())
     print(
         f"observe {step} ({time.monotonic() - started:.0f} s, {len(frames)} poses): "
@@ -212,6 +229,40 @@ async def observe(
         flush=True,
     )
     return [f"{step:02d}_{name}.jpg" for name, _, _ in frames]
+
+
+def not_in_view_slots(
+    graph: SceneGraph, frames: list[tuple[str, bytes, Camera]], diameter: float
+) -> list[str]:
+    """Drop standing dishes this look should have seen and did not: a slot in view
+    with no plate fitted in it. That catches a plate the arm reported as placed but
+    that is not there, and one that fell; a sighting elsewhere brings it back."""
+    in_view = [
+        place
+        for place in graph.slots()
+        if any(_sees(camera, jpeg, place, diameter) for _, jpeg, camera in frames)
+    ]
+    gone = [
+        item.id
+        for item in graph.items.values()
+        if item.kind == "dish"
+        and item.seen != graph.look
+        and graph.place_of(item) in in_view
+    ]
+    for item_id in gone:
+        del graph.items[item_id]
+    return gone
+
+
+def _sees(camera: Camera, jpeg: bytes, slot: Place, diameter: float) -> bool:
+    """The middle of a plate standing in the slot is in the frame, above the jaws."""
+    width, height = Image.open(io.BytesIO(jpeg)).size
+    middle = np.array([[slot.x, slot.y, slot.z_lo + 0.01 + diameter / 2]])
+    local = (middle - camera.position) @ camera.rotation
+    if -local[0, 2] <= 0:
+        return False
+    u, v = camera.pixels(middle, (width, height))[0]
+    return 0 <= u <= width and 0 <= v <= height * (1 - JAWS_FRACTION)
 
 
 def unsure(item: Item, slot: Place, diameter: float) -> None:
@@ -256,7 +307,7 @@ async def _items(
             if kind in CUTLERY
             else 0.0
         )
-        off = math.dist(pixel, (size[0] / 2, size[1] / 2))
+        off = _from_above(camera, size, pixel)
         found.append((Item("", kind, x, y, ON_TABLE_Z, yaw=yaw, variant=variant), off))
     return found
 
@@ -311,6 +362,20 @@ async def _place_rack(
     print("  rack: not found in any frame, no slots in the graph", flush=True)
 
 
+def _from_above(
+    camera: Camera, size: tuple[int, int], pixel: tuple[float, float]
+) -> float:
+    """Degrees between the camera's ray to pixel and straight down. Seen more from
+    above, an item lands closer to where it is: a tall cup seen from the side is
+    placed by its side, not its rim."""
+    width, height = size
+    focal = (height / 2) / math.tan(math.radians(camera.fovy_degrees) / 2)
+    ray = camera.rotation @ np.array(
+        [(pixel[0] - width / 2) / focal, -(pixel[1] - height / 2) / focal, -1.0]
+    )
+    return math.degrees(math.acos(max(-1.0, min(1.0, -ray[2] / np.linalg.norm(ray)))))
+
+
 def _in_rack(graph: SceneGraph, item: Item) -> bool:
     """A sighting on a slot, basket or caddy: from these heights the camera cannot
     tell what height it sits at, so the graph's memory decides instead."""
@@ -346,7 +411,7 @@ def unique(found: list[tuple[Item, float]]) -> list[Item]:
     """One sighting per item across overlapping frames: same kind and variant within
     MATCH_METERS, or anything within SAME_SPOT_METERS (two frames can name one plate
     differently, and nothing on the tray stacks), is the same item. The sighting
-    nearest its frame's centre is kept."""
+    with the lowest score is kept: the one seen most from above."""
     kept: list[Item] = []
     for item, _ in sorted(found, key=lambda pair: pair[1]):
         if not any(
