@@ -17,17 +17,14 @@ from hebbian_rua.client.contract.station_api import (
     ActionSequenceGripper,
     ActionSequenceJointsMovement,
     ActionSequenceMove,
-    ActionSequencePoseMovement,
     ActionSequenceRequest,
     ActionSequenceStep,
-    ApproachDirection,
     CommandRefused,
     GraspOrientation,
     PoseDescription,
     PoseProjection,
     ProgramCompiled,
     ProgramRejected,
-    ProjectedPoseOutcome,
     QuaternionOrientation,
     StationStreamJointsCommand,
 )
@@ -43,6 +40,14 @@ from hackathon.rehearse import ARM
 KNOWLEDGE = Path(__file__).with_name("skills.toml")
 JOINTS = ("pan", "lift", "elbow", "wrist", "roll")
 RELATIVE = {"jog", "joint", "gripper", "gripper_step", "upright", "level", "contact"}
+NEVER_LEARNED = RELATIVE | {
+    "reset",
+    "save_reset",
+    "roll_neutral",
+    "joint_to",
+    "look_down",
+    "look_level",
+}
 
 
 @cache
@@ -213,6 +218,39 @@ def _joint(words: list[str]) -> Skill | None:
     return Skill("joint", value=math.radians(sign * degrees), joint=index)
 
 
+def _joint_to(words: list[str]) -> Skill | None:
+    """An absolute joint angle: roll to 0 deg, set the lift to -20, pan to 0.5 rad."""
+    if "to" not in words:
+        return None
+    joints = knowledge()["joints"]
+    index: int | None = None
+    value: float | None = None
+    radians = False
+    filler = {"set", "the", "to", "move", "turn", "rotate", "go", "please", "joint"}
+    for position, word in enumerate(words):
+        number = _number(word)
+        if word in joints["names"]:
+            index = joints["names"][word]
+        elif number is not None and position and words[position - 1] == "joint":
+            index = int(number) - 1
+        elif number is not None:
+            value = number
+        elif word in ("rad", "rads", "radian", "radians"):
+            radians = True
+        elif word in ("deg", "degree", "degrees", "minus", "negative"):
+            if word in ("minus", "negative") and value is None:
+                filler.add("__negate__")
+        elif word not in filler and word not in joints["effector"]:
+            return None
+    if index is None or value is None or not 0 <= index <= 4:
+        return None
+    if "__negate__" in filler:
+        value = -abs(value)
+    return Skill(
+        "joint_to", value=value if radians else math.radians(value), joint=index
+    )
+
+
 _last_jog_mm: float | None = None
 
 
@@ -281,310 +319,29 @@ def match(text: str) -> Skill | None:
     for skill in knowledge()["skills"]:
         if phrase in skill["phrases"]:
             return Skill(skill["name"])
-    return _attitude(words) or _gripper(words) or _joint(words) or _jog(words)
-
-
-def _reset_orientation(x: float, y: float, yaw: float) -> GraspOrientation:
-    tilt = math.radians(knowledge()["reset"]["tilt"])
-    outward = math.atan2(y, x)
-    return GraspOrientation(
-        approach=ApproachDirection(
-            [
-                math.sin(tilt) * math.cos(outward),
-                math.sin(tilt) * math.sin(outward),
-                -math.cos(tilt),
-            ]
-        ),
-        jaw_yaw_radians=math.radians(yaw),
-    )
-
-
-async def _reaches(
-    station: StationClient, position: list[float], orientation: GraspOrientation
-) -> bool:
-    projection = await station.arm(ARM).preview_pose(position, orientation)
     return (
-        isinstance(projection, PoseProjection)
-        and isinstance(projection.outcome, ProjectedPoseOutcome)
-        and projection.outcome.within_tolerance
+        _joint_to(words)
+        or _attitude(words)
+        or _gripper(words)
+        or _joint(words)
+        or _jog(words)
     )
 
 
-_reset_pose: tuple[list[float], GraspOrientation] | None = None
+def reset_joints() -> list[float]:
+    """The recorded reset servo pose: camera top-down and upright, gripper closed."""
+    return [float(value) for value in knowledge()["reset"]["joints"]]
 
 
-async def reset_pose(station: StationClient) -> tuple[list[float], GraspOrientation]:
-    """The highest reachable tool point that looks down, tilted outward by `tilt`."""
-    global _reset_pose
-    if _reset_pose is not None:
-        return _reset_pose
-    reset = knowledge()["reset"]
-    y = reset["y"]
-    best: tuple[float, list[float], GraspOrientation] | None = None
-    for x in reset["x"]:
-        for yaw in reset["jaw_yaw"]:
-            orientation = _reset_orientation(x, y, yaw)
-            low, high = reset["z_low"], reset["z_high"]
-            if not await _reaches(station, [x, y, low], orientation):
-                continue
-            if best is not None and not await _reaches(
-                station, [x, y, best[0] + reset["z_resolution"]], orientation
-            ):
-                continue
-            while high - low > reset["z_resolution"]:
-                middle = (low + high) / 2
-                if await _reaches(station, [x, y, middle], orientation):
-                    low = middle
-                else:
-                    high = middle
-            if best is None or low > best[0]:
-                best = (low, [x, y, low], orientation)
-    if best is None:
-        raise RuntimeError("no reachable reset pose in skills.toml [reset]")
-    _reset_pose = (best[1], best[2])
-    return _reset_pose
-
-
-def _turned(tool: PoseDescription, target: list[float]) -> GraspOrientation:
-    turn = math.atan2(target[1], target[0]) - math.atan2(
-        tool.position[1], tool.position[0]
-    )
-    x, y, z = tool.orientation.approach
-    return GraspOrientation(
-        approach=ApproachDirection(
-            [
-                x * math.cos(turn) - y * math.sin(turn),
-                x * math.sin(turn) + y * math.cos(turn),
-                z,
-            ]
-        ),
-        jaw_yaw_radians=(tool.orientation.jaw_yaw_radians + turn) % math.tau,
-    )
-
-
-JOG_PITCHES = (
-    0,
-    10,
-    -10,
-    20,
-    -20,
-    30,
-    -30,
-    45,
-    -45,
-    60,
-    -60,
-    90,
-    -90,
-    135,
-    -135,
-    180,
-    -180,
-)
-JOG_RINGS_MM = (10, 20, 35, 50, 75, 100, 150)
-JOG_RING_STEPS = 12
-JOG_BISECTIONS = 5
-
-
-def _pitched(
-    base: GraspOrientation, target: list[float], degrees: float
-) -> GraspOrientation:
-    x, y, z = base.approach.root
-    flat = math.hypot(x, y)
-    if flat > 1e-3:
-        hx, hy = x / flat, y / flat
-    else:
-        outward = math.atan2(target[1], target[0])
-        hx, hy = math.cos(outward), math.sin(outward)
-    pitch = max(
-        -math.pi / 2, min(math.pi / 2, math.atan2(z, flat) + math.radians(degrees))
-    )
-    return GraspOrientation(
-        approach=ApproachDirection(
-            [math.cos(pitch) * hx, math.cos(pitch) * hy, math.sin(pitch)]
-        ),
-        jaw_yaw_radians=base.jaw_yaw_radians,
-    )
-
-
-def _side_axes(
-    start: list[float], unit: list[float]
-) -> tuple[list[float], list[float]]:
-    """Two directions perpendicular to the jog, the first radial or vertical."""
-    if abs(unit[2]) > 0.9:
-        outward = math.atan2(start[1], start[0])
-        first = [math.cos(outward), math.sin(outward), 0.0]
-    else:
-        first = [0.0, 0.0, 1.0]
-    along = sum(a * b for a, b in zip(first, unit, strict=True))
-    first = [a - along * b for a, b in zip(first, unit, strict=True)]
-    norm = math.hypot(*first)
-    first = [value / norm for value in first]
-    second = [
-        unit[1] * first[2] - unit[2] * first[1],
-        unit[2] * first[0] - unit[0] * first[2],
-        unit[0] * first[1] - unit[1] * first[0],
-    ]
-    return first, second
-
-
-async def _reaching(
-    solver: reach.Reacher,
-    tool: PoseDescription,
-    targets: list[list[float]],
-    drifts: list[float],
-    yaws: bool = True,
-) -> tuple[int, GraspOrientation, float, float] | None:
-    """The cheapest reachable target: drift mm plus tilt deg plus a quarter of the yaw turn."""
-    poses = []
-    for index, target in enumerate(targets):
-        base = _turned(tool, target)
-        seen: list[list[float]] = []
-        for pitch in JOG_PITCHES:
-            orientation = _pitched(base, target, pitch)
-            approach = list(orientation.approach.root)
-            if any(math.dist(approach, other) < 1e-3 for other in seen):
-                continue
-            seen.append(approach)
-            poses.append((index, pitch, target, orientation))
-    projections = await solver._preview(
-        [(target, orientation) for _, _, target, orientation in poses]
-    )
-    best: tuple[float, int, GraspOrientation, float, float] | None = None
-
-    def consider(
-        index: int, orientation: GraspOrientation, pitch: float, turn: float
-    ) -> None:
-        nonlocal best
-        cost = drifts[index] + abs(pitch) + abs(turn) / 4
-        if best is None or cost < best[0]:
-            best = (cost, index, orientation, pitch, turn)
-
-    options: list[list[float]] = []
-    for (index, pitch, target, orientation), projection in zip(
-        poses, projections, strict=True
-    ):
-        if reach._within(projection):
-            consider(index, orientation, pitch, 0.0)
-        outward = math.atan2(target[1], target[0])
-        yaws = [
-            reach._pick_yaw(projection, orientation.jaw_yaw_radians)
-            if projection is not None
-            else None
-        ] + [outward + turn * math.pi / 2 for turn in (0, 2, 1, 3)]
-        kept: list[float] = []
-        for yaw in yaws:
-            if yaw is None:
-                continue
-            yaw %= math.tau
-            if all(reach._circular(yaw, other) > math.radians(1) for other in kept):
-                kept.append(yaw)
-        options.append(kept)
-    for attempt in range(5 if yaws else 0):
-        if best is not None and best[0] <= 10:
-            break
-        retries = [
-            (pose, yaws[attempt])
-            for pose, yaws in zip(poses, options, strict=True)
-            if attempt < len(yaws)
-            and (best is None or drifts[pose[0]] + abs(pose[1]) < best[0])
-        ]
-        if not retries:
-            break
-        second = await solver._preview(
-            [
-                (
-                    target,
-                    GraspOrientation(
-                        approach=orientation.approach, jaw_yaw_radians=yaw
-                    ),
-                )
-                for (_, _, target, orientation), yaw in retries
-            ]
-        )
-        for ((index, pitch, _, orientation), yaw), projection in zip(
-            retries, second, strict=True
-        ):
-            if reach._within(projection):
-                turn = math.degrees(
-                    (yaw - orientation.jaw_yaw_radians + math.pi) % math.tau - math.pi
-                )
-                consider(
-                    index,
-                    GraspOrientation(
-                        approach=orientation.approach, jaw_yaw_radians=yaw
-                    ),
-                    pitch,
-                    turn,
-                )
-    return None if best is None else (best[1], best[2], best[3], best[4])
-
-
-JOG_DRIFTS = [0.0] + [float(r) for r in JOG_RINGS_MM for _ in range(JOG_RING_STEPS)]
-
-
-def _drifted(start: list[float], unit: list[float], size: float) -> list[list[float]]:
-    """The jog target, then the same height along the jog with growing sideways drift."""
-    first, second = _side_axes(start, unit)
-    center = [a + size * b for a, b in zip(start, unit, strict=True)]
-    targets = [center]
-    for radius in JOG_RINGS_MM:
-        for step in range(JOG_RING_STEPS):
-            angle = math.tau * step / JOG_RING_STEPS
-            offset = [
-                radius / 1000 * (math.cos(angle) * a + math.sin(angle) * b)
-                for a, b in zip(first, second, strict=True)
-            ]
-            targets.append([c + o for c, o in zip(center, offset, strict=True)])
-    return targets
-
-
-async def _jog_pose(
-    station: StationClient, tool: PoseDescription, delta: tuple[float, float, float]
-) -> tuple[list[float], GraspOrientation, str, float]:
-    """Target, orientation and note for a jog; the asked axis wins over position off it."""
-    solver = reach.Reacher(station, None, "jog")
-    start = list(tool.position)
-    size = math.hypot(*delta)
-    unit = [value / size for value in delta]
-    found = await _reaching(solver, tool, _drifted(start, unit, size), JOG_DRIFTS)
-    fraction = 1.0
-    if found is None:
-        low, high = 0.0, 1.0
-        for _ in range(JOG_BISECTIONS):
-            middle = (low + high) / 2
-            trial = await _reaching(
-                solver, tool, _drifted(start, unit, middle * size), JOG_DRIFTS
-            )
-            if trial is None:
-                high = middle
-            else:
-                low, found = middle, trial
-        fraction = low
-    if found is None:
-        return start, _turned(tool, start), "no part of that jog is reachable", 0.0
-    index, orientation, pitch, turn = found
-    target = _drifted(start, unit, fraction * size)[index]
-    along = [a + fraction * size * b for a, b in zip(start, unit, strict=True)]
-    drift = [(t - a) * 1000 for t, a in zip(target, along, strict=True)]
-    return target, orientation, _jog_note(fraction, pitch, turn, drift), fraction
-
-
-def _jog_note(fraction: float, pitch: float, turn: float, drift: list[float]) -> str:
-    changes = []
-    if math.hypot(*drift) >= 1:
-        changes.append(
-            f"drifted ({drift[0]:+.0f}, {drift[1]:+.0f}, {drift[2]:+.0f}) mm off the "
-            "line"
-        )
-    if pitch:
-        changes.append(f"tilted the jaws {pitch:+.0f} deg")
-    if abs(turn) >= 1:
-        changes.append(f"turned the jaw yaw {turn:+.0f} deg")
-    notes = [", ".join(changes) + " to reach it"] if changes else []
-    if fraction < 1:
-        notes.append(f"only {fraction:.0%} of the jog is reachable")
-    return "; ".join(notes)
+def save_reset(joints: list[float]) -> None:
+    """Record joints as the reset pose in skills.toml."""
+    text = KNOWLEDGE.read_text()
+    line = "joints = [" + ", ".join(f"{value:.4f}" for value in joints) + "]"
+    start = text.index("[reset]\n")
+    end = text.index("\n[", start + 1)
+    section = re.sub(r"(?m)^joints = \[.*\]$", line, text[start:end])
+    KNOWLEDGE.write_text(text[:start] + section + text[end:])
+    knowledge.cache_clear()
 
 
 def _rotate(quaternion: list[float], vector: tuple[float, float, float]) -> list[float]:
@@ -699,7 +456,6 @@ async def _stream_contact(station: StationClient, lease: Lease) -> CommandResult
     if tool is None:
         raise RuntimeError("the arm has no tool pose, is it enabled?")
     x, y, start = tool.position
-    orientation = _turned(tool, list(tool.position))
     offset = reach.gap_offset(state.gripper_opening)
     axis = reach.axis_x(list(tool.quaternion))
     print(
@@ -710,25 +466,22 @@ async def _stream_contact(station: StationClient, lease: Lease) -> CommandResult
     )
     spacing = stream["column_mm"] / 1000
     count = int(table["travel_mm"] / stream["column_mm"]) + 1
-    heights = [start - spacing * i for i in range(count)]
-    projections = await reach.Reacher(station, None, "contact")._preview(
-        [([x, y, z], orientation) for z in heights]
-    )
-    column: list[list[float]] = []
+    kinematics, joints = _model(state)
+    column: list[list[float]] = [joints]
     floor = None
-    for projection in projections:
-        if not reach._within(projection):
-            floor = "the arm cannot go lower holding this orientation"
+    for _ in range(count - 1):
+        solved = _solve_held(kinematics, column[-1], (0.0, 0.0, -spacing), exact=True)
+        if not solved.clear or solved.fraction < 0.9 or math.hypot(*solved.drift) > 1:
+            floor = "the arm cannot go lower with the roll held"
             break
-        joints = list(projection.outcome.pose.joints)
         if (
-            column
-            and max(abs(a - b) for a, b in zip(joints, column[-1], strict=True))
+            max(abs(a - b) for a, b in zip(solved.joints, column[-1], strict=True))
             > stream["jump_rad"]
         ):
             floor = "the solver flips branch below here"
             break
-        column.append(joints)
+        column.append(solved.joints)
+    print(f"  roll held at {math.degrees(joints[4]):.0f} deg", flush=True)
     if len(column) < 2:
         print(f"  cannot stream down from here: {floor}", flush=True)
         return None
@@ -846,7 +599,8 @@ async def _step_contact(station: StationClient, arm: LeasedArm) -> CommandResult
     if tool is None:
         raise RuntimeError("the arm has no tool pose, is it enabled?")
     x, y, start = tool.position
-    orientation = _turned(tool, list(tool.position))
+    kinematics, held = _model(await station.arm(ARM).state())
+    print(f"  roll held at {math.degrees(held[4]):.0f} deg", flush=True)
     offset = reach.gap_offset((await station.arm(ARM).state()).gripper_opening)
     axis = reach.axis_x(list(tool.quaternion))
     gap = (x + offset * axis[0], y + offset * axis[1])
@@ -856,12 +610,14 @@ async def _step_contact(station: StationClient, arm: LeasedArm) -> CommandResult
         flush=True,
     )
     step, slack = table["step_mm"] / 1000, table["slack_mm"] / 1000
-    travelled, result, why, relaxed = 0.0, None, None, False
+    travelled, result, why = 0.0, None, None
     while travelled + step <= table["travel_mm"] / 1000 + 1e-9:
         commanded = start - travelled - step
-        result = await arm.move_to_pose(
-            [x, y, commanded], orientation, max_joint_speed=table["speed"]
-        )
+        solved = _solve_held(kinematics, held, (0.0, 0.0, -step), exact=True)
+        if not solved.clear or solved.fraction < 0.9:
+            why = "limit"
+            break
+        result = await arm.move_to_joints(solved.joints, max_joint_speed=table["speed"])
         if result.outcome == "rejected":
             why = "rejected"
             break
@@ -872,35 +628,13 @@ async def _step_contact(station: StationClient, arm: LeasedArm) -> CommandResult
         now = (await station.arm(ARM).state()).tool
         short = now is not None and now.position[2] - commanded > slack
         if result.completed and result.was_limited and short:
-            if now is not None and not relaxed:
-                relaxed = True
-                found = await _reaching(
-                    reach.Reacher(station, None, "contact"),
-                    now,
-                    [[x, y, commanded]],
-                    [0.0],
-                )
-                if found is not None:
-                    _, orientation, pitch, turn = found
-                    preview = await station.arm(ARM).preview_pose(
-                        [x, y, commanded], orientation
-                    )
-                    if reach._within(preview):
-                        tilted = reach.axis_x(preview.outcome.pose.quaternion)
-                        x, y = gap[0] - offset * tilted[0], gap[1] - offset * tilted[1]
-                    print(
-                        f"  tilted the jaws {pitch:+.0f} deg, yaw {turn:+.0f} deg to keep "
-                        "going down",
-                        flush=True,
-                    )
-                    continue
             why = "limit"
             break
         if not result.completed or short:
             why = str(result.outcome)
             break
         travelled += step
-        relaxed = False
+        held = solved.joints
     end = (await station.arm(ARM).state()).tool
     z = end.position[2] if end is not None else start - travelled
     down = (start - z) * 1000
@@ -927,37 +661,33 @@ async def _step_contact(station: StationClient, arm: LeasedArm) -> CommandResult
     return result
 
 
-async def _center_plan(
-    station: StationClient, tool: PoseDescription, now: float, opening: float
-) -> tuple[list[float], GraspOrientation, str] | None:
-    """Tool pose that keeps the jaw midpoint put for a new opening, with its note, or None."""
+def _center_plan(
+    kinematics: "_Kinematics",
+    joints: list[float],
+    tool: PoseDescription,
+    now: float,
+    opening: float,
+) -> tuple[list[float], str] | None:
+    """Roll-locked joints that keep the jaw midpoint put for a new opening, with its note, or None."""
     shift = (_center_mm(now) - _center_mm(opening)) / 1000
     if abs(shift) < 0.001:
         return None
     axis = _rotate(tool.quaternion, (1.0, 0.0, 0.0))
-    parts = [1 - step / 8 for step in range(8)]
-    targets = [
-        [p + part * shift * a for p, a in zip(tool.position, axis, strict=True)]
-        for part in parts
-    ]
-    missing = [2000 * (1 - part) * abs(shift) for part in parts]
-    found = await _reaching(
-        reach.Reacher(station, None, "grip"), tool, targets, missing, yaws=False
-    )
-    if found is None:
+    delta = [shift * value for value in axis]
+    solved = _held(kinematics, joints, delta, exact=True)
+    if solved is None:
         print("  cannot shift to keep the opening centered here, moving the jaw only")
         return None
-    index, orientation, pitch, _ = found
-    part = parts[index]
-    off = (1 - part) * abs(shift) * 1000
-    tail = f", {off:.0f} mm off center, as far as it reaches" if part < 1 else ""
-    if pitch:
-        tail += f", tilted the jaws {pitch:+.0f} deg"
+    goal = [p + d for p, d in zip(tool.position, delta, strict=True)]
+    off = math.dist(goal, solved.position) * 1000
+    tail = f", {off:.0f} mm off center, as far as it reaches" if off >= 2 else ""
+    if abs(solved.tilt) >= 1:
+        tail += f", tilted the jaws {solved.tilt:+.0f} deg"
     note = (
-        f"shifted {part * shift * 1000:+.0f} mm along the jaws to keep the opening "
-        f"centered{tail}"
+        f"shifted {shift * 1000:+.0f} mm along the jaws to keep the opening "
+        f"centered{tail}, roll held at {math.degrees(solved.joints[4]):.0f} deg"
     )
-    return targets[index], orientation, note
+    return solved.joints, note
 
 
 async def _centered(
@@ -968,16 +698,15 @@ async def _centered(
     tool, now = state.tool, state.gripper_opening
     if tool is None or now is None:
         return await _grip(arm, station, opening)
-    plan = await _center_plan(station, tool, now, opening)
+    kinematics, joints = _model(state)
+    plan = _center_plan(kinematics, joints, tool, now, opening)
     if plan is None:
         return await _grip(arm, station, opening)
-    target, orientation, note = plan
+    target, note = plan
     await arm.run_action_sequence(
         [
             ActionSequenceMove(
-                goal=ActionSequencePoseMovement(
-                    position=target, orientation=orientation
-                ),
+                goal=ActionSequenceJointsMovement(joints=target),
                 gripper_opening=opening,
             )
         ]
@@ -1049,6 +778,169 @@ class _Kinematics:
 
 
 @dataclass
+class _Held:
+    """A roll-locked joint target for a tool move and what it gives up."""
+
+    joints: list[float]
+    position: list[float]
+    fraction: float
+    drift: list[float]
+    tilt: float
+    pan: float
+    clear: bool
+
+    def note(self) -> str:
+        changes = [f"roll held at {math.degrees(self.joints[4]):.0f} deg"]
+        if math.hypot(*self.drift) >= 1:
+            changes.append(
+                f"drifted ({self.drift[0]:+.0f}, {self.drift[1]:+.0f}, "
+                f"{self.drift[2]:+.0f}) mm off the line"
+            )
+        if abs(self.tilt) >= 1:
+            changes.append(f"tilted the jaws {self.tilt:+.0f} deg")
+        if abs(self.pan) >= 1:
+            changes.append(f"panned {self.pan:+.0f} deg")
+        if self.fraction < 0.99:
+            changes.append(
+                f"only {max(self.fraction, 0.0):.0%} of the move is reachable"
+            )
+        return ", ".join(changes)
+
+
+def _pitch(kinematics: _Kinematics, joints: list[float]) -> float:
+    approach = reach.axis_z(kinematics.pose(joints)[1])
+    return math.asin(max(-1.0, min(1.0, approach[2])))
+
+
+def _solve_held(
+    kinematics: _Kinematics,
+    joints: list[float],
+    delta: tuple[float, float, float] | list[float],
+    exact: bool = False,
+) -> _Held:
+    """Joints that move the tool by delta with wrist roll locked, pan locked for vertical moves."""
+    import numpy
+
+    start = numpy.array(kinematics.pose(joints)[0])
+    size = float(numpy.linalg.norm(delta))
+    unit = numpy.array(delta) / size
+    goal = start + numpy.array(delta)
+    pitch = _pitch(kinematics, joints)
+    free = [1, 2, 3] if math.hypot(delta[0], delta[1]) < 1e-4 else [0, 1, 2, 3]
+    bounds = [
+        (min(low, value), max(high, value))
+        for (low, high), value in zip(kinematics.limits(), joints, strict=True)
+    ]
+    side = 1.0 if exact else 0.03
+    tilt_weight = side * 0.0573 * (0.03 if exact else 1.0)
+
+    def residual(candidate: list[float]) -> "numpy.ndarray":
+        position, quaternion = kinematics.pose(candidate)
+        error = numpy.array(position) - goal
+        along = float(error @ unit)
+        across = error - along * unit
+        approach = reach.axis_z(quaternion)
+        tilt = math.asin(max(-1.0, min(1.0, approach[2]))) - pitch
+        return numpy.array([along, *(side * across), tilt_weight * tilt])
+
+    current, error = list(joints), residual(joints)
+    damping = 1e-6
+    for _ in range(80):
+        jacobian = numpy.zeros((len(error), len(free)))
+        for column, index in enumerate(free):
+            nudged = list(current)
+            nudged[index] += 1e-5
+            jacobian[:, column] = (residual(nudged) - error) / 1e-5
+        step = -numpy.linalg.solve(
+            jacobian.T @ jacobian + damping * numpy.eye(len(free)), jacobian.T @ error
+        )
+        trial = list(current)
+        for column, index in enumerate(free):
+            low, high = bounds[index]
+            trial[index] = min(max(current[index] + float(step[column]), low), high)
+        trial_error = residual(trial)
+        if trial_error @ trial_error < error @ error:
+            current, error = trial, trial_error
+            damping = max(damping / 3, 1e-9)
+            if float(numpy.max(numpy.abs(step))) < 1e-7:
+                break
+        else:
+            damping *= 5
+            if damping > 1e3:
+                break
+    position = kinematics.pose(current)[0]
+    moved = numpy.array(position) - start
+    fraction = float(moved @ unit) / size
+    drift = (moved - fraction * size * unit) * 1000
+    path = [
+        [a + part * (b - a) for a, b in zip(joints, current, strict=True)]
+        for part in (0.25, 0.5, 0.75, 1.0)
+    ]
+    clear = kinematics.lowest_body(current) >= 0.02 and not any(
+        kinematics.collides(point) for point in path
+    )
+    return _Held(
+        current,
+        list(position),
+        fraction,
+        [float(value) for value in drift],
+        math.degrees(_pitch(kinematics, current) - pitch),
+        math.degrees(current[0] - joints[0]),
+        clear,
+    )
+
+
+def _held(
+    kinematics: _Kinematics,
+    joints: list[float],
+    delta: tuple[float, float, float] | list[float],
+    exact: bool = False,
+) -> _Held | None:
+    """The roll-locked move, shortened until the arm stays clear of itself, or None."""
+    for part in (1.0, 0.75, 0.5, 0.25):
+        solved = _solve_held(
+            kinematics, joints, [part * value for value in delta], exact
+        )
+        if solved.clear:
+            solved.fraction *= part
+            return solved
+    return None
+
+
+def _pitch_flex(
+    kinematics: _Kinematics, joints: list[float], down: bool
+) -> tuple[float, float]:
+    """Wrist flex alone that points the jaws straight down, or level outward, and the deg it stays off."""
+    position = kinematics.pose(joints)[0]
+    outward = (position[0], position[1])
+    low, high = kinematics.limits()[3]
+    low, high = min(low, joints[3]), max(high, joints[3])
+    best, best_off = joints[3], 180.0
+    steps = int((high - low) / math.radians(0.25)) + 1
+    for step in range(steps + 1):
+        flex = low + (high - low) * step / steps
+        candidate = [*joints[:3], flex, joints[4]]
+        approach = reach.axis_z(kinematics.pose(candidate)[1])
+        elevation = math.degrees(math.asin(max(-1.0, min(1.0, approach[2]))))
+        if down:
+            off = elevation + 90
+        elif approach[0] * outward[0] + approach[1] * outward[1] > 0:
+            off = abs(elevation)
+        else:
+            continue
+        if off < best_off and not kinematics.collides(candidate):
+            best, best_off = flex, off
+    return best, best_off
+
+
+def _model(state: object) -> tuple[_Kinematics, list[float]]:
+    joints = list(state.commanded_joints or state.measured_joints)
+    return _Kinematics(
+        joints, list(state.tool.position), list(state.tool.quaternion)
+    ), joints
+
+
+@dataclass
 class _Planned:
     """Where the arm will be after the steps planned so far."""
 
@@ -1110,7 +1002,9 @@ async def sequence(
         reachable = _reach_goal(words)
         if reachable is not None and _azimuthal(reachable[0]):
             entry = None
-        if entry is not None and not (skill is not None and skill.name in RELATIVE):
+        if entry is not None and not (
+            skill is not None and skill.name in NEVER_LEARNED
+        ):
             target = list(entry["joints"])
             add(ActionSequenceMove(goal=ActionSequenceJointsMovement(joints=target)))
             plan.tool, plan.joints = await _settle(station, kinematics, target)
@@ -1142,40 +1036,33 @@ async def sequence(
                 if skill.name == "gripper"
                 else min(max(plan.opening + skill.value, 0.0), 1.0)
             )
-            centered = await _center_plan(station, plan.tool, plan.opening, opening)
+            centered = _center_plan(
+                kinematics, plan.joints, plan.tool, plan.opening, opening
+            )
             if centered is None:
                 add(ActionSequenceGripper(gripper_opening=opening))
             else:
-                target, orientation, note = centered
+                target, note = centered
                 print(f"  {line}: {note}", flush=True)
                 add(
                     ActionSequenceMove(
-                        goal=ActionSequencePoseMovement(
-                            position=target, orientation=orientation
-                        ),
+                        goal=ActionSequenceJointsMovement(joints=target),
                         gripper_opening=opening,
                     )
                 )
-                plan.tool, plan.joints = await _settle(
-                    station, kinematics, None, target, orientation
-                )
+                plan.tool, plan.joints = await _settle(station, kinematics, target)
             plan.opening = opening
         elif skill.name == "jog":
-            target, orientation, note, _ = await _jog_pose(
-                station, plan.tool, skill.delta
-            )
-            if note:
-                print(f"  {line}: {note}", flush=True)
+            solved = _held(kinematics, plan.joints, skill.delta)
+            if solved is None:
+                raise ValueError(f"{line!r}: no part of that jog is reachable")
+            print(f"  {line}: {solved.note()}", flush=True)
             add(
                 ActionSequenceMove(
-                    goal=ActionSequencePoseMovement(
-                        position=target, orientation=orientation
-                    )
+                    goal=ActionSequenceJointsMovement(joints=solved.joints)
                 )
             )
-            plan.tool, plan.joints = await _settle(
-                station, kinematics, None, target, orientation
-            )
+            plan.tool, plan.joints = await _settle(station, kinematics, solved.joints)
         elif skill.name in ("joint", "upright", "level"):
             target = list(plan.joints)
             if skill.name == "joint":
@@ -1189,19 +1076,32 @@ async def sequence(
             add(ActionSequenceMove(goal=ActionSequenceJointsMovement(joints=target)))
             plan.tool, plan.joints = await _settle(station, kinematics, target)
         elif skill.name == "reset":
-            position, orientation = await reset_pose(station)
+            target = reset_joints()
             add(
                 ActionSequenceMove(
-                    goal=ActionSequencePoseMovement(
-                        position=position, orientation=orientation
-                    ),
+                    goal=ActionSequenceJointsMovement(joints=target),
                     gripper_opening=0.0,
                 )
             )
-            plan.tool, plan.joints = await _settle(
-                station, kinematics, None, position, orientation
-            )
+            plan.tool, plan.joints = await _settle(station, kinematics, target)
             plan.opening = 0.0
+        elif skill.name in ("look_down", "look_level"):
+            target = list(plan.joints)
+            target[3], off = _pitch_flex(
+                kinematics, plan.joints, skill.name == "look_down"
+            )
+            if off >= 1:
+                print(f"  {line}: pitch limited at {off:.0f} deg off", flush=True)
+            add(ActionSequenceMove(goal=ActionSequenceJointsMovement(joints=target)))
+            plan.tool, plan.joints = await _settle(station, kinematics, target)
+        elif skill.name in ("joint_to", "roll_neutral"):
+            target = list(plan.joints)
+            if skill.name == "joint_to":
+                target[skill.joint] = skill.value
+            else:
+                target[4] = reset_joints()[4]
+            add(ActionSequenceMove(goal=ActionSequenceJointsMovement(joints=target)))
+            plan.tool, plan.joints = await _settle(station, kinematics, target)
         else:
             raise ValueError(f"{line!r} ({skill.name}) cannot go into a sequence")
     return ActionSequenceRequest(steps=steps)
@@ -1230,11 +1130,62 @@ async def run(skill: Skill, station: StationClient, lease: Lease) -> bool:
     speed = knowledge()["speed"]
     before = list((await station.arm(ARM).state()).measured_joints)
     target: list[float] | None = None
+    if skill.name in ("look_down", "look_level"):
+        state = await station.arm(ARM).state()
+        kinematics, joints = _model(state)
+        flex, off = _pitch_flex(kinematics, joints, skill.name == "look_down")
+        print(
+            f"  wrist flex {math.degrees(joints[3]):.0f} -> {math.degrees(flex):.0f} deg, "
+            f"roll held at {math.degrees(joints[4]):.0f} deg"
+            + (f", pitch limited at {off:.0f} deg off" if off >= 1 else ""),
+            flush=True,
+        )
+        skill = Skill("joint", value=flex - joints[3], joint=3)
+    if skill.name == "roll_neutral":
+        skill = Skill("joint_to", value=reset_joints()[4], joint=4)
+    if skill.name == "joint_to":
+        state = await station.arm(ARM).state()
+        current = list(state.commanded_joints or state.measured_joints)[skill.joint]
+        print(
+            f"  {JOINTS[skill.joint]} {math.degrees(current):.0f} -> "
+            f"{math.degrees(skill.value):.0f} deg",
+            flush=True,
+        )
+        skill = Skill("joint", value=skill.value - current, joint=skill.joint)
     if skill.name == "reset":
+        joints = reset_joints()
+        print(
+            "  reset joints (deg): "
+            + ", ".join(
+                f"{name} {math.degrees(value):.0f}"
+                for name, value in zip(JOINTS, joints, strict=True)
+            )
+            + ", gripper closed",
+            flush=True,
+        )
+        await arm.run_action_sequence(
+            [
+                ActionSequenceMove(
+                    goal=ActionSequenceJointsMovement(joints=joints),
+                    gripper_opening=0.0,
+                )
+            ]
+        )
         await _grip(arm, station, 0.0)
-        position, orientation = await reset_pose(station)
-        target = position
-        result = await arm.move_to_pose(position, orientation, max_joint_speed=speed)
+        result = await arm.move_to_joints(joints, max_joint_speed=speed)
+    elif skill.name == "save_reset":
+        joints = list((await station.arm(ARM).state()).measured_joints)
+        save_reset(joints)
+        print(
+            "  saved as reset (deg): "
+            + ", ".join(
+                f"{name} {math.degrees(value):.0f}"
+                for name, value in zip(JOINTS, joints, strict=True)
+            )
+            + ", gripper closed on reset",
+            flush=True,
+        )
+        result = None
     elif skill.name in ("upright", "level"):
         state = await station.arm(ARM).state()
         if state.tool is None:
@@ -1292,16 +1243,15 @@ async def run(skill: Skill, station: StationClient, lease: Lease) -> bool:
             raise RuntimeError("the arm has no tool pose, is it enabled?")
         _last_jog_mm = math.hypot(*skill.delta) * 1000
         start = list(tool.position)
-        target, orientation, note, fraction = await _jog_pose(
-            station, tool, skill.delta
-        )
-        if note:
-            print(f"  {note}", flush=True)
-        result = (
-            await arm.move_to_pose(target, orientation, max_joint_speed=speed)
-            if fraction > 0
-            else None
-        )
+        kinematics, joints = _model(await station.arm(ARM).state())
+        solved = _held(kinematics, joints, skill.delta)
+        if solved is None:
+            print("  no part of that jog is reachable", flush=True)
+            result = None
+        else:
+            target = solved.position
+            print(f"  {solved.note()}", flush=True)
+            result = await arm.move_to_joints(solved.joints, max_joint_speed=speed)
         after = (await station.arm(ARM).state()).tool
         if after is not None:
             moved = [(b - a) * 1000 for a, b in zip(start, after.position, strict=True)]
@@ -1538,7 +1488,7 @@ async def perform(
     if (
         learned is not None
         and parsed_skill is not None
-        and parsed_skill.name in RELATIVE
+        and parsed_skill.name in NEVER_LEARNED
     ):
         learned = None
     if learned is not None:
@@ -1549,17 +1499,12 @@ async def perform(
         )
         _last = (key, phrase(task), learned.get("table"))
         _recent[key] = phrase(task)
-        if parsed_skill is not None and parsed_skill.name == "reset":
-            await _grip(lease.arm(ARM), station, 0.0)
         await run(Skill("learned", joints=tuple(learned["joints"])), station, lease)
         return False
     skill = match(task)
     if skill is not None:
         print(f"[1 skill] {skill.name}", flush=True)
-        completed = await run(skill, station, lease)
-        if completed and skill.name == "reset":
-            joints = list((await station.arm(ARM).state()).measured_joints)
-            learn(key, task, joints, "reset skill")
+        await run(skill, station, lease)
         return False
     parsed = _reach_goal(words)
     if parsed is not None:

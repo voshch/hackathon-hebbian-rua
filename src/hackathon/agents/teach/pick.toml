@@ -5,6 +5,7 @@ steps = [
   "open gripper to {opening}%",
   "down until contact",
   "up 25mm",
+  "check 2-3cm above the table",
   "close gripper fully",
   "up 10cm",
   "tilt up",
