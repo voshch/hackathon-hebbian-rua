@@ -390,6 +390,7 @@ def phrase(text: str) -> str:
 
 
 _last: tuple[str, str | None, str | None] | None = None
+_recent: dict[str, str] = {}
 
 
 def learn(
@@ -406,6 +407,7 @@ def learn(
     }
     _store(data)
     _last = (key, phrase(text), table)
+    _recent[key] = phrase(text)
     print(f'learned "{phrase(text)}" for the {key} arm, `forget` drops it', flush=True)
 
 
@@ -430,6 +432,8 @@ def forget(key: str, words: list[str]) -> None:
             tables += reach.forget([entry["table"]])
     _store(data)
     _last = None
+    if _recent.get(key) in dropped or name == "all":
+        _recent.pop(key, None)
     if dropped or tables:
         lines = ", ".join(f'"{line}"' for line in dropped) or "no learned line"
         print(
@@ -487,6 +491,47 @@ def _reach_goal(words: list[str]) -> tuple[dict, bool] | None:
     return None
 
 
+def _degrees(joints: list[float]) -> str:
+    return "(" + ", ".join(f"{math.degrees(value):.1f}" for value in joints) + ") deg"
+
+
+async def amend(key: str, words: list[str], station: StationClient) -> None:
+    """Overwrite a learned line, the last one learned or replayed by default, with the pose now."""
+    name = " ".join(words) or _recent.get(key)
+    if not name:
+        print(
+            "nothing to amend yet: run a learned line first or name one, /amend LINE",
+            flush=True,
+        )
+        return
+    state = await station.arm(ARM).state()
+    joints = list(state.commanded_joints or state.measured_joints)
+    data = _learned()
+    old = data.get(key, {}).get(name)
+    if old is not None and old.get("table"):
+        reach.forget([old["table"]])
+    data.setdefault(key, {})[name] = {
+        "joints": joints,
+        "source": "amend",
+        "at": time.strftime("%Y-%m-%d %H:%M"),
+        "table": None,
+    }
+    _store(data)
+    _recent[key] = name
+    where = (
+        "" if state.tool is None else f", tool at {_millimeters(state.tool.position)}"
+    )
+    if old is None:
+        print(f'amended "{name}" ({key} arm): new entry', flush=True)
+    else:
+        print(
+            f'amended "{name}" ({key} arm)\n  old: {_degrees(old["joints"])} from '
+            f"{old['source']} at {old['at']}",
+            flush=True,
+        )
+    print(f"  new: {_degrees(joints)}{where}", flush=True)
+
+
 async def perform(
     task: str,
     station: StationClient,
@@ -496,6 +541,10 @@ async def perform(
 ) -> bool:
     """Run a line through learned targets, skills, reach, then the agent. True when the agent ran."""
     global _last
+    command = task.strip().split()
+    if command and command[0] == "/amend":
+        await amend(key, _words(" ".join(command[1:])), station)
+        return False
     if task.lstrip().startswith("/"):
         await solve(task)
         return True
@@ -511,6 +560,7 @@ async def perform(
             flush=True,
         )
         _last = (key, phrase(task), learned.get("table"))
+        _recent[key] = phrase(task)
         await run(Skill("learned", joints=tuple(learned["joints"])), station, lease)
         return False
     skill = match(task)
