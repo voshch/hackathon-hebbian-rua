@@ -34,6 +34,8 @@ type Instruct = Callable[[str], Awaitable[bool]]
 
 
 CLEARANCE_MM = 50.0
+GOOD_GAP_MM = 15.0
+GOOD_JAW_DEG = 25.0
 ALIGN_TRIES = 4
 SWEEP = {"step_deg": 15.0, "range_deg": 180.0, "refine": True}
 
@@ -304,7 +306,9 @@ async def _verify(
         )
         if up is None or not await skills.run(up, station, lease):
             return f"could not rise to {clearance_mm:.0f} mm above the object"
-    if check.over and check.across:
+    if (check.over or check.gap_off_mm <= GOOD_GAP_MM) and (
+        check.across or check.jaw_off_degrees <= GOOD_JAW_DEG
+    ):
         return ""
     off = []
     if not check.across:

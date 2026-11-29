@@ -1,5 +1,5 @@
 approach_mm = 50
-align_tries = 2
+align_tries = 1
 grab_tries = 1
 steps = [
   "open gripper to {opening}%",

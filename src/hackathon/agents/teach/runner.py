@@ -290,6 +290,9 @@ async def pick(agent: Any, task: str, entry: kb.ObjectEntry, contact: str) -> No
 
     async def attempt() -> str:
         reason = await find()
+        if reason.startswith(("still misaligned", "repeated")):
+            print(f"{reason}, close enough, going for the grab", flush=True)
+            reason = ""
         grabs = 0
         seen: set[str] = set()
         while not reason:
