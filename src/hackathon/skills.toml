@@ -76,7 +76,7 @@ phrases = ["reset", "reset position", "reset pose", "reset the arm", "reset arm"
 
 [[skills]]
 name = "contact"
-phrases = ["down until contact", "go down until contact", "move down until contact", "lower until contact", "lower until it touches", "down until it hits something", "go down until it hits something", "down until it touches", "down to the table", "go down to the table", "lower to the table", "descend until contact", "touch down"]
+phrases = ["down until contact", "go down until contact", "move down until contact", "lower until contact", "lower until it touches", "down until it hits something", "go down until it hits something", "down until it touches", "down to the table", "go down to the table", "lower to the table", "descend until contact", "touch down", "all the way down", "go all the way down", "move all the way down", "lower all the way", "lower all the way down"]
 
 [[skills]]
 name = "rehome"

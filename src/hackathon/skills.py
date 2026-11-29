@@ -685,6 +685,14 @@ async def _contact(station: StationClient, arm: LeasedArm) -> CommandResult | No
         raise RuntimeError("the arm has no tool pose, is it enabled?")
     x, y, start = tool.position
     orientation = _turned(tool, list(tool.position))
+    offset = reach.gap_offset((await station.arm(ARM).state()).gripper_opening)
+    axis = reach.axis_x(list(tool.quaternion))
+    gap = (x + offset * axis[0], y + offset * axis[1])
+    print(
+        f"  aiming the jaw gap, {abs(offset) * 1000:.0f} mm from the tip, down from "
+        f"({gap[0] * 1000:.0f}, {gap[1] * 1000:.0f}) mm",
+        flush=True,
+    )
     step, slack = table["step_mm"] / 1000, table["slack_mm"] / 1000
     travelled, result, why, relaxed = 0.0, None, None, False
     while travelled + step <= table["travel_mm"] / 1000 + 1e-9:
@@ -712,6 +720,12 @@ async def _contact(station: StationClient, arm: LeasedArm) -> CommandResult | No
                 )
                 if found is not None:
                     _, orientation, pitch, turn = found
+                    preview = await station.arm(ARM).preview_pose(
+                        [x, y, commanded], orientation
+                    )
+                    if reach._within(preview):
+                        tilted = reach.axis_x(preview.outcome.pose.quaternion)
+                        x, y = gap[0] - offset * tilted[0], gap[1] - offset * tilted[1]
                     print(
                         f"  tilted the jaws {pitch:+.0f} deg, yaw {turn:+.0f} deg to keep "
                         "going down",
@@ -928,7 +942,7 @@ async def sequence(
             if goal["extreme"] == "lowest" and "x_mm" in goal:
                 goal["floor_mm"] = min(50.0, plan.tool.position[2] * 1000)
             solution = await reach.Reacher(station, None, key).solve(
-                reach.Goal.parse(goal), plan.tool
+                reach.Goal.parse(goal), plan.tool, plan.opening
             )
             if isinstance(solution, str):
                 raise ValueError(f"{line!r}: {solution}")
@@ -1372,6 +1386,8 @@ async def perform(
             if tool is None
             else ", tool at " + _millimeters([v / 1000 for v in tool])
         )
+        if summary.get("aimed"):
+            print(f"  {summary['aimed']}", flush=True)
         print(
             f"[2 ik] reach {json.dumps(goal)}: {summary.get('status')}, "
             f"{summary.get('solved_by', '')} {summary.get('solve_ms', '')} ms"

@@ -59,7 +59,9 @@ SPEC = RobotToolSpec(
         "them outward from the base, up points them at the ceiling, out points them "
         "horizontally away from the base, keep holds the current orientation. Omit "
         "jaw_yaw_deg to let the solver pick a reachable yaw near the current one. "
-        "floor_mm is the lowest tool height the search may use. "
+        "floor_mm is the lowest tool height the search may use. Positions name the "
+        "center of the jaw gap, so 'directly above' puts the gap over the spot; "
+        "point tip aims the fixed jaw tip instead. "
         'Example: as high as possible looking straight down is {"look": "down", '
         '"extreme": "highest"}; straight down 50 mm above (250, 0) is {"look": '
         '"down", "x_mm": 250, "y_mm": 0, "z_mm": 50}.'
@@ -75,6 +77,7 @@ SPEC = RobotToolSpec(
             "tilt_deg": {"type": "number"},
             "jaw_yaw_deg": {"type": "number"},
             "floor_mm": {"type": "number"},
+            "point": {"type": "string", "enum": ["gap", "tip"]},
         },
         "required": ["look"],
         "additionalProperties": False,
@@ -112,6 +115,7 @@ class Goal:
     tilt: float = 0.0
     yaw: float | None = None
     floor: float | None = None
+    point: str = "gap"
 
     @classmethod
     def parse(cls, arguments: dict) -> "Goal":
@@ -132,6 +136,9 @@ class Goal:
         if extreme is not None and EXTREMES[extreme][0] in dict(fixed):
             raise ValueError(f"leave {EXTREMES[extreme][0]}_mm out for {extreme}")
         yaw = arguments.get("jaw_yaw_deg")
+        point = arguments.get("point", "gap")
+        if point not in ("gap", "tip"):
+            raise ValueError("point is gap or tip")
         return cls(
             look,
             fixed,
@@ -141,6 +148,7 @@ class Goal:
             None
             if arguments.get("floor_mm") is None
             else float(arguments["floor_mm"]) / 1000,
+            point,
         )
 
     def key(self, label: str) -> str:
@@ -153,6 +161,7 @@ class Goal:
                 round(self.tilt, 1),
                 None if self.yaw is None else round(math.degrees(self.yaw), 1),
                 None if self.floor is None else round(self.floor * 1000),
+                self.point,
             ]
         )
 
@@ -165,6 +174,19 @@ class Solution:
     how: str
     milliseconds: float
     previews: int
+    aimed_mm: float = 0.0
+
+
+def gap_offset(opening: float | None) -> float:
+    """Meters from the fixed jaw tip to the jaw gap center along the tool x axis."""
+    from hackathon.skills import _center_mm
+
+    return _center_mm(opening or 0.0) / 1000
+
+
+def axis_x(quaternion: list[float]) -> list[float]:
+    x, y, z, w = quaternion
+    return [1 - 2 * (y * y + z * z), 2 * (x * y + z * w), 2 * (x * z - y * w)]
 
 
 def _down(position: list[float], tilt: float, yaw: float) -> GraspOrientation:
@@ -418,19 +440,42 @@ class Reacher:
         ordered = sorted(near_top, key=distance) + rest
         return [(place(c, best[c][0]), best[c][1]) for c in ordered]
 
+    async def _aim(
+        self,
+        position: list[float],
+        orientation: GraspOrientation | QuaternionOrientation,
+        projection: PoseProjection,
+        offset: float,
+    ) -> tuple[list[float], PoseProjection] | None:
+        """The tool point that puts the jaw gap center at position, verified."""
+        if not offset:
+            return position, projection
+        axis = axis_x(projection.outcome.pose.quaternion)
+        shifted = [p - offset * a for p, a in zip(position, axis, strict=True)]
+        [moved] = await self._preview([(shifted, orientation)])
+        return (shifted, moved) if _within(moved) else None
+
     async def solve(
-        self, goal: Goal, tool: PoseDescription | None = None
+        self,
+        goal: Goal,
+        tool: PoseDescription | None = None,
+        opening: float | None = None,
     ) -> Solution | str:
         """The verified pose for a goal from the tool pose now, or a given one, or why there is none."""
         started = time.perf_counter()
         self._previews = 0
         if tool is None:
-            tool = (await self._station.arm(ARM).state()).tool
+            state = await self._station.arm(ARM).state()
+            tool = state.tool
+            opening = state.gripper_opening if opening is None else opening
         if tool is None:
             return "the arm has no tool pose, is it enabled?"
         current = list(tool.position)
         yaw = goal.yaw if goal.yaw is not None else tool.orientation.jaw_yaw_radians
+        offset = gap_offset(opening) if goal.point == "gap" else 0.0
         key = goal.key(self._label)
+        if offset:
+            key = json.dumps([*json.loads(key), round(opening or 0.0, 1)])
         cached = self._table.get(key) if goal.extreme is not None else None
         if cached is not None:
             orientation = self._orientation(
@@ -445,6 +490,7 @@ class Reacher:
                     "lookup table",
                     (time.perf_counter() - started) * 1000,
                     self._previews,
+                    offset * 1000,
                 )
         candidates = await self._search(goal, current, yaw, list(tool.quaternion))
         fixed = dict(goal.fixed)
@@ -475,6 +521,10 @@ class Reacher:
             [projection] = await self._preview([(position, orientation)])
             if not _within(projection):
                 continue
+            aimed = await self._aim(position, orientation, projection, offset)
+            if aimed is None:
+                continue
+            position, projection = aimed
             if goal.extreme is not None:
                 path = table_path()
                 if path.is_file():
@@ -489,6 +539,7 @@ class Reacher:
                 "search" if goal.extreme is not None else "preview",
                 (time.perf_counter() - started) * 1000,
                 self._previews,
+                offset * 1000,
             )
         return (
             "no reachable pose meets that goal; relax a coordinate or the orientation"
@@ -516,6 +567,10 @@ class Reacher:
             "previews": solution.previews,
             "target_mm": [round(value * 1000) for value in solution.position],
         }
+        if solution.aimed_mm:
+            summary["aimed"] = (
+                f"aiming the jaw gap, {abs(solution.aimed_mm):.0f} mm from the tip"
+            )
         if isinstance(solution.orientation, GraspOrientation):
             summary["jaw_yaw_deg"] = round(
                 math.degrees(solution.orientation.jaw_yaw_radians)
