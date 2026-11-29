@@ -56,10 +56,24 @@ words = ["turn", "make", "get", "set", "put", "rotate", "roll", "the", "a", "gri
 targets = { upright = "upright", straighten = "upright", unrotate = "upright", unroll = "upright", level = "level", horizontal = "level", flat = "level", flatten = "level" }
 
 [contact]
+mode = "stream"
 step_mm = 5
 speed = 0.3
 travel_mm = 150
 slack_mm = 2
+
+[contact.stream]
+speed_mm_s = 20
+joint_speed = 1.0
+column_mm = 2
+jump_rad = 0.3
+rate_hz = 20
+settle_s = 0.3
+lag_mm = 6
+stall_fraction = 0.25
+stall_s = 0.15
+effort_joints = [1, 2, 3]
+effort_jump = 15
 
 [reset]
 y = 0.0
