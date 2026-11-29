@@ -23,7 +23,6 @@ PITFALLS = (
     f"Put {GAP} directly above the grip point, {NOT_JAW}.",
     "Keep the jaws fully closed while looking, so the wrist camera view stays aligned.",
     "Point the jaws straight down over the grip point before turning them.",
-    "Turn the jaws across the part in one move, not in small steps.",
     "Reach targets aim the jaw-gap center (point tip only for the fixed jaw tip), but a "
     "turn of the wrist can still shift the gap off the grip point: re-center after it.",
 )
@@ -33,6 +32,7 @@ type Instruct = Callable[[str], Awaitable[bool]]
 
 CLEARANCE_MM = 50.0
 ALIGN_TRIES = 4
+SWEEP = {"step_deg": 15.0, "range_deg": 180.0, "refine": True}
 
 
 class Check(BaseModel):
@@ -43,6 +43,126 @@ class Check(BaseModel):
     gap_toward: str
     clearance_mm: float
     reason: str
+
+
+class Pick(BaseModel):
+    best: int
+    perpendicular: bool
+    reason: str
+
+
+async def _frames(
+    station: StationClient, lease: Lease, rolls: list[float]
+) -> list[tuple[float, bytes]]:
+    """Roll the wrist alone through each angle, holding the other joints, one wrist frame per stop."""
+    arm = lease.arm(ARM)
+    names = [name for name in await station.camera_names() if name.endswith("wrist")]
+    frames = []
+    for roll in rolls:
+        state = await station.arm(ARM).state()
+        joints = list(state.commanded_joints or state.measured_joints)
+        joints[4] = roll
+        await arm.move_to_joints(joints)
+        answer = (
+            await station.capture_observation(
+                ObservationRequest(required_cameras=names[:1], optional_cameras=[])
+            )
+        ).root
+        if isinstance(answer, ObservationAnswer1):
+            frame = next(iter(answer.cameras.values()))
+            frames.append((roll, b64decode(frame.jpeg_base64)))
+    return frames
+
+
+async def _compare(
+    entry: kb.ObjectEntry,
+    grip: kb.GripPoint,
+    gemini: Gemini,
+    frames: list[tuple[float, bytes]],
+) -> Pick | None:
+    """One Gemini call: which frame has the jaws most nearly across the part."""
+    parts: list[object] = []
+    for index, (_, jpeg) in enumerate(frames):
+        parts.append(f"Frame {index}:")
+        parts.append(types.Part.from_bytes(data=jpeg, mime_type="image/jpeg"))
+    name = entry.name.replace("_", " ")
+    parts.append(
+        f"These are wrist camera frames of a robot gripper above the {name}, one per "
+        "wrist roll angle. The two jaws stay fixed in the image, only the scene turns. "
+        f"best: the frame number where {grip.across} runs most nearly perpendicular to "
+        "the line between the two jaw tips, so closing the jaws would pinch straight "
+        f"across {grip.across}. perpendicular: whether that frame is within about 15 "
+        "degrees of perpendicular. reason: what you judged by."
+    )
+    response = await gemini.generate(
+        parts,
+        types.GenerateContentConfig(
+            response_mime_type="application/json",
+            response_schema=Pick,
+            thinking_config=types.ThinkingConfig(
+                thinking_level=types.ThinkingLevel.LOW
+            ),
+        ),
+    )
+    if not isinstance(response.parsed, Pick) or not 0 <= response.parsed.best < len(
+        frames
+    ):
+        return None
+    return response.parsed
+
+
+async def sweep(
+    entry: kb.ObjectEntry,
+    grip: kb.GripPoint,
+    station: StationClient,
+    lease: Lease,
+    gemini: Gemini,
+    config: dict[str, object] | None = None,
+) -> str:
+    """Turn the jaws across the part by sweeping the wrist roll and comparing the frames. Empty on a pass, else why not."""
+    config = {**SWEEP, **(config or {})}
+    step = math.radians(float(config["step_deg"]))
+    span = math.radians(float(config["range_deg"]))
+    if span <= 0:
+        return ""
+    state = await station.arm(ARM).state()
+    start = (state.commanded_joints or state.measured_joints)[4]
+    low, high = skills._model(state)[0].limits()[4]
+
+    def inside(roll: float) -> float:
+        for shift in (0.0, -math.pi, math.pi):
+            if low <= roll + shift <= high:
+                return roll + shift
+        return min(max(roll, low), high)
+
+    count = max(int(round(span / step)), 1)
+    rolls = sorted(inside(start - span / 2 + index * step) for index in range(count))
+    if abs(rolls[-1] - start) < abs(rolls[0] - start):
+        rolls.reverse()
+    frames = await _frames(station, lease, rolls)
+    if not frames:
+        return "no wrist frames during the sweep"
+    pick = await _compare(entry, grip, gemini, frames)
+    if pick is None:
+        return "the sweep comparison gave no answer"
+    best = frames[pick.best][0]
+    print(
+        f"[locate] swept {len(frames)} rolls, frame {pick.best} at "
+        f"{math.degrees(best):.0f} deg is most across: {pick.reason}",
+        flush=True,
+    )
+    if config["refine"]:
+        near = [inside(best - step / 2), best, inside(best + step / 2)]
+        frames = await _frames(station, lease, near)
+        refined = await _compare(entry, grip, gemini, frames) if frames else None
+        if refined is not None:
+            pick, best = refined, frames[refined.best][0]
+            print(
+                f"[locate] refined to {math.degrees(best):.0f} deg: {pick.reason}",
+                flush=True,
+            )
+    await _frames(station, lease, [best])
+    return "" if pick.perpendicular else f"no roll put the jaws across: {pick.reason}"
 
 
 def _above(entry: kb.ObjectEntry, clearance_mm: float) -> str:
@@ -176,9 +296,10 @@ async def align(
     clearance_mm: float = CLEARANCE_MM,
     tries: int = ALIGN_TRIES,
     context: str = "",
+    turn: dict[str, object] | None = None,
 ) -> str:
-    """Turn the jaws across the part and re-center the gap, verifying each try and retrying with what was off. Empty on a pass, else what is still off."""
-    lines = steps(entry, grip, clearance_mm)[2:]
+    """Sweep the jaws across the part and re-center the gap, verifying each try and retrying with what was off. Empty on a pass, else what is still off."""
+    lines = steps(entry, grip, clearance_mm)[3:]
     context = context or f"{conditioning(entry, grip, clearance_mm)}\n\n"
     reason = ""
     for attempt in range(1, tries + 1):
@@ -188,6 +309,11 @@ async def align(
             flush=True,
         )
         found = f"The last check found: {reason}. Correct that. " if reason else ""
+        if attempt == 1 or "perpendicular" in reason or "across" in reason:
+            print(f"[locate] {steps(entry, grip, clearance_mm)[2]} (roll sweep)", flush=True)
+            swept = await sweep(entry, grip, station, lease, gemini, turn)
+            if swept:
+                print(f"[locate] {swept}", flush=True)
         finished = True
         for line in lines:
             print(f"[locate] {line}", flush=True)
@@ -214,6 +340,7 @@ async def locate(
     gemini: Gemini,
     clearance_mm: float = CLEARANCE_MM,
     tries: int = ALIGN_TRIES,
+    turn: dict[str, object] | None = None,
 ) -> str:
     """Close the jaws, face the object, hover over the grip point, then the alignment loop. Empty when aligned, else why not.
 
@@ -230,5 +357,5 @@ async def locate(
             return f"Gemini did not finish '{line}'"
         context = "Next locating step, same conditioning as above.\n"
     return await align(
-        entry, grip, station, lease, instruct, gemini, clearance_mm, tries, context
+        entry, grip, station, lease, instruct, gemini, clearance_mm, tries, context, turn
     )

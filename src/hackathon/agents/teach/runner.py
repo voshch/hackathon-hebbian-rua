@@ -34,6 +34,15 @@ CHECK = re.compile(
 )
 
 
+def _turn(config: dict[str, Any]) -> dict[str, Any]:
+    """The roll sweep settings of a pick.toml or place.toml."""
+    return {
+        name: config[f"sweep_{name}"]
+        for name in ("step_deg", "range_deg", "refine")
+        if f"sweep_{name}" in config
+    }
+
+
 def pick_steps(contact: kb.GripPoint) -> list[str]:
     """The contact point's own steps when it has them, else the general pick from pick.toml."""
     if contact.steps:
@@ -257,6 +266,7 @@ async def pick(agent: Any, task: str, entry: kb.ObjectEntry, contact: str) -> No
         agent.context.gemini,
         approach,
         pick["align_tries"],
+        _turn(pick),
     )
     grabs = 0
     while not reason:
@@ -285,6 +295,7 @@ async def pick(agent: Any, task: str, entry: kb.ObjectEntry, contact: str) -> No
                 agent.context.gemini,
                 approach,
                 pick["align_tries"],
+                turn=_turn(pick),
             )
     if reason:
         print(f"{reason}, Gemini finishes the task", flush=True)
@@ -337,6 +348,7 @@ async def place(agent: Any, task: str, entry: kb.ObjectEntry, contact: str) -> N
         agent.context.gemini,
         float(config["approach_mm"]),
         config["align_tries"],
+        {"range_deg": 0},
     )
     if reason:
         print(f"{reason}, stopping with the object still held", flush=True)
@@ -347,3 +359,26 @@ async def place(agent: Any, task: str, entry: kb.ObjectEntry, contact: str) -> N
             print(f"'{line}' did not complete, stopping", flush=True)
             return
     print(f"placed in the {name}", flush=True)
+
+
+async def turn_across(agent: Any, entry: kb.ObjectEntry, contact: str) -> None:
+    """Sweep the jaws across an object's contact point where the arm is, then re-center the gap over it."""
+    name = entry.name.replace("_", " ")
+    grip = kb.contact_for(entry, contact)
+    if grip is None:
+        print(f"no contact point '{contact}' on the {name}", flush=True)
+        return
+    station, lease = agent.context.station, agent.context.lease
+    reason = await locate.sweep(
+        entry,
+        grip,
+        station,
+        lease,
+        agent.context.gemini,
+        _turn(tomllib.loads(PICK.read_text())),
+    )
+    if reason:
+        print(f"[turn] {reason}", flush=True)
+    line = locate.steps(entry, grip)[3]
+    print(f"[turn] {line}", flush=True)
+    await agent._instruct(f"{locate.conditioning(entry, grip)}\n\nInstruction: {line}")

@@ -10,3 +10,6 @@ steps = [
   "up 10cm",
   "tilt up",
 ]
+sweep_step_deg = 15
+sweep_range_deg = 180
+sweep_refine = true

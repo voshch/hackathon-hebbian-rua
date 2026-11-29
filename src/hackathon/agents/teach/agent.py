@@ -2,6 +2,7 @@
 
 import importlib
 import json
+import re
 from collections.abc import Awaitable, Callable
 from datetime import datetime
 from typing import Any
@@ -33,6 +34,10 @@ pick up the fork [at the neck]
 /show [OBJECT]     the knowledge base, or one object
 The arm is recorded the whole time: every rest point of the tool and gripper."""
 
+TURN = re.compile(
+    r"^\s*turn (?:the )?(?:jaws|gripper) (?:across|perpendicular to) (.+?)(?: at (.+))?\s*$",
+    re.I,
+)
 TRANSCRIPT_LINES = 40
 TRANSCRIPT_CHARACTERS = 300
 
@@ -105,6 +110,12 @@ class Teach(Simple):
                 await handler(rest.strip())
             except RuntimeError as error:
                 print(f"/{word}: {error}", flush=True)
+            return
+        turning = TURN.match(task)
+        if turning is not None and (found := kb.mentioned(turning[1])):
+            importlib.reload(locate)
+            importlib.reload(runner)
+            await runner.turn_across(self, found[0], turning[2] or "")
             return
         placing = kb.find_place(task)
         if placing is not None:
