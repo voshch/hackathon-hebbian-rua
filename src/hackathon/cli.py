@@ -1,6 +1,7 @@
 """`hk` command line: run the rehearsal stack and its checks."""
 
 import asyncio
+import contextlib
 import logging
 import os
 import sys
@@ -315,7 +316,12 @@ def list_scenarios() -> int:
 
 
 def run_solve(
-    name: str, args: list[str], task: str | None, model: str | None, interactive: bool
+    name: str,
+    args: list[str],
+    task: str | None,
+    model: str | None,
+    interactive: bool,
+    check: bool = True,
 ) -> int:
     from hackathon import agent, service
 
@@ -346,7 +352,7 @@ def run_solve(
         )
     print(f"task: {task}", flush=True)
     agent.run(name, info, scenario, task, model, args)
-    if scenario is None:
+    if scenario is None or not check:
         return 0
     from hackathon.check import report
 
@@ -458,6 +464,28 @@ def build_cli(settings: Settings, tokens: list[str]) -> click.Group:
         return show_web(settings)
 
     @cli.command(
+        short_help="live page of the newest agent run: frames, steps, output",
+        help="Serve a page showing the newest run under data/agents as it happens: "
+        "the camera frames it saved, its steps, its scene graph and its output. It "
+        "follows a new run as soon as one starts. Ctrl-C stops it.",
+    )
+    @click.option("--port", type=int, default=8790, show_default=True)
+    @_bind_option()
+    def watch(port: int, bind: str) -> int:
+        import webbrowser
+
+        from hackathon.settings import browse_host
+        from hackathon.watch import serve
+
+        url = f"http://{browse_host(bind)}:{port}/"
+        print(f"watching agent runs at {url}, Ctrl-C stops", flush=True)
+        if not os.environ.get("HACKATHON_IN_CONTAINER") or os.environ.get("BROWSER"):
+            webbrowser.open(url)
+        with contextlib.suppress(KeyboardInterrupt):
+            serve(bind, port)
+        return 0
+
+    @cli.command(
         short_help="enable, joint move, pose move, gripper, rehome",
         help="Drive the arm through the step-one checks, against the running stack or "
         "$HEBBIAN_STATION_URL.",
@@ -512,6 +540,20 @@ def build_cli(settings: Settings, tokens: list[str]) -> click.Group:
         return run_solve(name, list(args), task, model, interactive)
 
     @cli.command(
+        short_help="look from the saved camera poses and build the scene graph",
+        help="Move the arm through the camera poses in hackathon/observe_poses.toml, "
+        "take a wrist frame at each, and build the scene graph from them with Gemini: "
+        "items on the table, plates standing in the rack with their lean, and on the "
+        "real rack where the rack is. Agents call the same hackathon.observe.observe(). "
+        "`hk observe save NAME [NOTE]` stores the arm's current pose as NAME; "
+        "`hk observe poses` lists them.",
+    )
+    @click.argument("args", nargs=-1)
+    @click.option("--model", type=ModelType(), help="Gemini model, default hydrogen")
+    def observe(args: tuple[str, ...], model: str | None) -> int:
+        return run_solve("observe", list(args), "/observe", model, False, check=False)
+
+    @cli.command(
         short_help="check the running scenario against simulator ground truth",
         help="Sorting: each block's offset from the pad named <block>_pad. Dish rack: "
         "whether the plate stands upright in the near upper slot, and whether each "
@@ -525,6 +567,28 @@ def build_cli(settings: Settings, tokens: list[str]) -> click.Group:
         print("\n".join(lines))
         print("solved" if done else "not solved")
         return 0 if done else 1
+
+    @cli.command(
+        short_help="print the dish-rack scene graph from simulator ground truth",
+        help="Items, designated places, their relations and the unmet goal, built "
+        "from the running dish_rack simulation (hackathon.scene_graph).",
+    )
+    @click.option("--json", "as_json", is_flag=True, help="print the saved JSON form")
+    def graph(as_json: bool) -> int:
+        import json
+
+        from hackathon.scene_graph import from_ground_truth
+        from hackathon.service import objects_file
+
+        try:
+            record = json.loads(objects_file().read_text())
+        except FileNotFoundError as error:
+            raise click.ClickException(
+                "no simulator ground truth, start a sim stack with `hk up`"
+            ) from error
+        built = from_ground_truth(scenarios.load(record["scenario"]), record)
+        print(built.to_json() if as_json else built.describe())
+        return 0
 
     @cli.command(
         short_help="save every camera's current frame as JPEG",

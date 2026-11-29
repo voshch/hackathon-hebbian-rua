@@ -14,7 +14,7 @@ from hackathon.spinner import activity
 
 TIMEOUT_MILLISECONDS = 120_000
 ATTEMPTS = 3
-RETRIED_STATUS_CODES = [408, 429, 500, 502, 503]
+RETRIED_STATUS_CODES = [408, 429, 500, 502, 503, 504]
 MODELS_MAX_AGE_SECONDS = 86_400
 
 logger = logging.getLogger(__name__)

@@ -1,7 +1,7 @@
 """Gemini drives the arm through RUA's robot tools, one instruction at a time."""
 
 import json
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Awaitable, Callable, Iterator, Mapping, Sequence
 
 from google.genai import types
 from hebbian_rua import RobotTools, RobotToolSpec
@@ -11,7 +11,9 @@ from hebbian_rua.client.llm.types import RobotToolCall, RobotToolResult
 
 from hackathon import reach
 from hackathon.agent import Agent, Context
+from hackathon.observe import observe
 from hackathon.rehearse import ARM
+from hackathon.scene_graph import SceneGraph, dish_rack_places
 from hackathon.spinner import activity
 
 TURNS_PER_INSTRUCTION = 20
@@ -33,7 +35,11 @@ INSTRUCTIONS = (
     "kinematics to reach: whenever the goal is an intent such as looking down, going "
     "as high or as far as possible, or hovering straight above a point, call reach "
     "instead of guessing targets with action_sequence. A completed reach is final: "
-    "do not re-check it with preview_pose. When the instruction "
+    "do not re-check it with preview_pose. For tidying the table into the rack, "
+    "call scene_graph to learn what is where: items on the tray or table with base-"
+    "frame positions in metres, the rack's slots, baskets and caddy and what is in "
+    "them, the lean a plate must have in each slot, and a suggested next move; it "
+    "keeps what it learned across instructions. When the instruction "
     "is done, impossible or unclear, call finish alone with a short outcome for the "
     "user. Robot context: "
 )
@@ -55,19 +61,40 @@ FINISH = RobotToolSpec(
 )
 
 
-SOLO = {FINISH.name, reach.SPEC.name}
+SCENE = RobotToolSpec(
+    name="scene_graph",
+    description=(
+        "Look at the scene from the saved wrist-camera poses (the arm moves and comes "
+        "back home, about 10 s) and update the scene graph. Returns every item with "
+        "its base-frame position in metres and where it is, each rack slot, basket "
+        "and caddy with what it holds, how a plate must lean in each slot, the items "
+        "not yet in place, and a suggested next move. Call alone."
+    ),
+    parameters_schema={
+        "type": "object",
+        "properties": {},
+        "additionalProperties": False,
+    },
+)
+
+# The thin plates standing in dish_rack_lean; on the real rack real_rack's are used.
+SIM_PLATE = (0.140, 0.008)
+
+SOLO = {FINISH.name, reach.SPEC.name, SCENE.name}
 
 
 class FinishingRobotTools(RobotTools):
-    """RUA's robot tools plus finish, which ends an instruction, and our reach."""
+    """RUA's robot tools plus finish, which ends an instruction, our reach, and the
+    scene graph."""
 
     finish_reason: str | None = None
     finish_remember = False
     reacher: reach.Reacher
+    scene: Callable[[], Awaitable[dict[str, object]]]
 
     @property
     def tools(self) -> list[RobotToolSpec]:
-        return [*super().tools, reach.SPEC, FINISH]
+        return [*super().tools, reach.SPEC, SCENE, FINISH]
 
     async def execute(
         self,
@@ -90,10 +117,15 @@ class FinishingRobotTools(RobotTools):
                 arguments if isinstance(arguments, dict) else {}
             )
             return [RobotToolResult(calls[0], json.dumps(data), not ok, data=data)]
+        if len(calls) == 1 and calls[0].name == SCENE.name:
+            data = await self.scene()
+            return [RobotToolResult(calls[0], json.dumps(data), False, data=data)]
         if len(calls) != 1 or not (
             isinstance(arguments, dict) and isinstance(arguments.get("reason"), str)
         ):
-            error = "Call finish or reach alone, this batch was not executed."
+            error = (
+                "Call finish, reach or scene_graph alone, this batch was not executed."
+            )
             return [
                 RobotToolResult(call, error, is_error=True, data=error)
                 for call in calls
@@ -159,6 +191,12 @@ class Simple(Agent):
         self._history: list[types.Content] = []
         self._latest_view: int | None = None
         self._revisions: Mapping[str, int] = {}
+        scenario = context.scenario
+        self._sim_rack = scenario is not None and scenario.name.startswith("dish_rack")
+        # One graph for the whole session: it remembers across instructions. The real
+        # rack's places are found by the first look.
+        self._graph = SceneGraph(dish_rack_places(scenario) if self._sim_rack else [])  # type: ignore[arg-type]
+        self._looks = 0
 
     async def _connect(
         self,
@@ -173,6 +211,7 @@ class Simple(Agent):
                 self.context.station, self.context.lease, label
             )
             robot.reacher.prewarm()
+            robot.scene = self._scene
             tools = GeminiRobotTools(robot)
             config = types.GenerateContentConfig(
                 system_instruction=INSTRUCTIONS + json.dumps(await robot.context()),
@@ -184,6 +223,24 @@ class Simple(Agent):
             print(f"cameras: {', '.join(cameras) or 'none'}", flush=True)
             self._session = (robot, tools, config)
         return self._session
+
+    async def _scene(self) -> dict[str, object]:
+        """The scene_graph tool: one observe from the saved poses, then the graph."""
+        self._looks += 1
+        await observe(
+            self.context,
+            self._graph,
+            self._looks,
+            plate=SIM_PLATE if self._sim_rack else None,
+        )
+        move = self._graph.next_move()
+        return {
+            "graph": self._graph.describe(),
+            "facts": [" ".join(fact) for fact in self._graph.relations()],
+            "next_move": None
+            if move is None
+            else {"item": str(move[0]), "place": move[1].name},
+        }
 
     async def _observe(self, tools: GeminiRobotTools) -> None:
         if self._latest_view is not None:

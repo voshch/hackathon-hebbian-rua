@@ -21,6 +21,7 @@ from hackathon.sim.scene import (
     ARM_JOINTS,
     CAMERAS,
     GRIPPER_JOINT,
+    GRIPPER_OFFSET,
     build_spec,
     rest_scene,
 )
@@ -29,6 +30,10 @@ log = logging.getLogger(__name__)
 
 CAMERA_SOCKET = "scene.camera.sock"
 RENDER_SIZE = (640, 480)
+PREVIEW_SIZE = (
+    320,
+    240,
+)  # Rerun only: 4x fewer bytes to the gRPC buffer and the browser tab
 
 
 OBJECTS_PERIOD_SECONDS = 0.5
@@ -102,7 +107,7 @@ class Simulator:
             positions=[float(v) for v in qpos[:-1]],
             velocities=[float(v) for v in qvel[:-1]],
             efforts=[float(v) for v in effort[:-1]],
-            gripper_angle=float(qpos[-1]),
+            gripper_angle=float(qpos[-1]) - GRIPPER_OFFSET,
         )
 
     def advance(self, step: SimStep) -> SimState:
@@ -117,7 +122,7 @@ class Simulator:
                 return self.state()
             targets = [*step.positions]
             if step.gripper_angle is not None:
-                targets.append(step.gripper_angle)
+                targets.append(step.gripper_angle + GRIPPER_OFFSET)
             actuators = self._actuators[: len(targets)]
             start = self.data.ctrl[actuators].copy()
             goal = np.array(targets)
@@ -224,7 +229,7 @@ def serve(
                     simulator.model,
                     list(previews),
                     lambda name: previews[name].jpeg(
-                        CAMERAS[name.removeprefix("sim_")], *RENDER_SIZE, preview=True
+                        CAMERAS[name.removeprefix("sim_")], *PREVIEW_SIZE, preview=True
                     ),
                     lambda: simulator.data.time,
                     rerun,

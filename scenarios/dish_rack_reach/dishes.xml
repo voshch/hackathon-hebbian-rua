@@ -1,0 +1,62 @@
+<mujoco>
+  <asset>
+    <mesh name="deep_plate" file="../dish_rack/meshes/deep_plate.obj"/>
+    <mesh name="shallow_bowl" file="../dish_rack/meshes/shallow_bowl.obj"/>
+    <mesh name="deep_bowl" file="../dish_rack/meshes/deep_bowl.obj"/>
+    <mesh name="lunchbox" file="../dish_rack/meshes/lunchbox.obj"/>
+    <mesh name="mug" file="../dish_rack/meshes/mug.obj"/>
+    <mesh name="plastic_cup" file="../dish_rack/meshes/plastic_cup.obj"/>
+    <mesh name="fork" file="../dish_rack/meshes/fork.obj"/>
+    <mesh name="knife" file="../dish_rack/meshes/knife.obj"/>
+    <mesh name="spoon" file="../dish_rack/meshes/spoon.obj"/>
+    <mesh name="teaspoon" file="../dish_rack/meshes/teaspoon.obj"/>
+    <mesh name="chopstick" file="../dish_rack/meshes/chopstick.obj"/>
+  </asset>
+  <worldbody>
+    <body name="deep_plate" pos="0.210 0.020 0.008">
+      <freejoint name="deep_plate"/>
+      <geom type="mesh" mesh="deep_plate" mass="0.08" rgba="0.96 0.96 0.94 1" friction="1 0.03 0.003"/>
+    </body>
+    <body name="shallow_bowl" pos="0.205 0.140 0.008">
+      <freejoint name="shallow_bowl"/>
+      <geom type="mesh" mesh="shallow_bowl" mass="0.06" rgba="0.25 0.78 0.82 1" friction="1 0.03 0.003"/>
+    </body>
+    <!-- In front of the tray. The +Y lip is 0.225 m from the base, clear of the plate. -->
+    <body name="deep_bowl" pos="0.085 0.166 0.008">
+      <freejoint name="deep_bowl"/>
+      <geom type="mesh" mesh="deep_bowl" mass="0.07" rgba="0.95 0.45 0.38 1" friction="1 0.03 0.003"/>
+    </body>
+    <body name="lunchbox" pos="0.345 0.010 0.008">
+      <freejoint name="lunchbox"/>
+      <geom type="mesh" mesh="lunchbox" mass="0.08" rgba="0.95 0.55 0.22 1" friction="1 0.03 0.003"/>
+    </body>
+    <body name="mug" pos="0.345 0.115 0.008" euler="0 0 -90">
+      <freejoint name="mug"/>
+      <geom type="mesh" mesh="mug" mass="0.07" rgba="0.25 0.42 0.78 1" friction="1 0.03 0.003"/>
+    </body>
+    <body name="plastic_cup" pos="0.345 0.190 0.008">
+      <freejoint name="plastic_cup"/>
+      <geom type="mesh" mesh="plastic_cup" mass="0.03" rgba="0.65 0.86 0.95 0.9" friction="1 0.03 0.003"/>
+    </body>
+    <body name="chopstick" pos="0.150 0.230 0.008" euler="0 0 90">
+      <freejoint name="chopstick"/>
+      <geom type="mesh" mesh="chopstick" mass="0.01" rgba="0.72 0.52 0.30 1" friction="1 0.03 0.003"/>
+    </body>
+    <body name="teaspoon" pos="0.285 0.270 0.008" euler="0 0 90">
+      <freejoint name="teaspoon"/>
+      <geom type="mesh" mesh="teaspoon" mass="0.02" rgba="0.78 0.80 0.82 1" friction="1 0.03 0.003"/>
+    </body>
+    <body name="knife" pos="0.320 0.270 0.008" euler="0 0 90">
+      <freejoint name="knife"/>
+      <geom type="mesh" mesh="knife" mass="0.03" rgba="0.78 0.80 0.82 1" friction="1 0.03 0.003"/>
+    </body>
+    <body name="fork" pos="0.270 0.094 0.008" euler="0 0 90">
+      <freejoint name="fork"/>
+      <geom type="mesh" mesh="fork" mass="0.03" rgba="0.78 0.80 0.82 1" friction="1 0.03 0.003"/>
+    </body>
+    <body name="spoon" pos="0.220 0.205 0.008" euler="0 0 0">
+      <freejoint name="spoon"/>
+      <geom type="mesh" mesh="spoon" mass="0.03" rgba="0.78 0.80 0.82 1" friction="1 0.03 0.003"/>
+    </body>
+  </worldbody>
+</mujoco>
