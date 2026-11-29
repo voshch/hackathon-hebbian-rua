@@ -1,4 +1,4 @@
-"""Physical SO-101: the RUA station drives the arm, Rerun mirrors its measured joints."""
+"""Physical SO-101: the RUA station drives the arm, Rerun mirrors joints and cameras."""
 
 import asyncio
 import contextlib
@@ -90,15 +90,16 @@ async def mirror(
     config: RerunConfig,
     on_ready: Callable[[], None] | None,
 ) -> None:
-    """Draw the arm from the station's measured joints until the station goes away."""
+    """Draw the arm and every station camera until the station goes away."""
     model = build_spec(REAL_SCENARIO).compile()
     data = mujoco.MjData(model)
     arm_qpos = [model.joint(name).qposadr[0] for name in ARM_JOINTS]
     gripper_qpos = model.joint(GRIPPER_JOINT).qposadr[0]
     started = time.monotonic()
+    names = list(dict.fromkeys([*await client.camera_names(), *cameras]))
     scene = RerunScene(
         model,
-        cameras,
+        names,
         lambda name: fetch_frame(media_url, name),
         lambda: data.time,
         config,

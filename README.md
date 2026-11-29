@@ -247,8 +247,8 @@ On the host, `--real` recreates the container privileged, with `/dev` (serial an
 devices), `~/.config/rua` and the arm registry passed in (run
 `rua so101-discover` inside it to check the arm is seen), and the
 container keeps them until `./hk compose down`. Rerun mirrors the arm from the
-station's measured joints (about 10 updates a second) and shows the configured
-cameras. Docker on macOS cannot pass USB devices, so on a Mac run natively:
+station's measured joints (about 10 updates a second) and shows every camera
+the station serves, the auto-detected wrist camera included. Docker on macOS cannot pass USB devices, so on a Mac run natively:
 `uv run hk up --real`. Podman support for `--real` is untested.
 
 The station takes each arm's setup and calibration from a checkout of
