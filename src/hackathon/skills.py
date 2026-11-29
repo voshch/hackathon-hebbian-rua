@@ -12,6 +12,8 @@ from functools import cache
 from pathlib import Path
 
 from hebbian_rua.client.contract.station_api import (
+    ActionSequenceMove,
+    ActionSequencePoseMovement,
     ApproachDirection,
     GraspOrientation,
     PoseDescription,
@@ -417,6 +419,7 @@ async def _reaching(
     tool: PoseDescription,
     targets: list[list[float]],
     drifts: list[float],
+    yaws: bool = True,
 ) -> tuple[int, GraspOrientation, float, float] | None:
     """The cheapest reachable target: drift mm plus tilt deg plus a quarter of the yaw turn."""
     poses = []
@@ -463,7 +466,7 @@ async def _reaching(
             if all(reach._circular(yaw, other) > math.radians(1) for other in kept):
                 kept.append(yaw)
         options.append(kept)
-    for attempt in range(5):
+    for attempt in range(5 if yaws else 0):
         if best is not None and best[0] <= 10:
             break
         retries = [
@@ -642,6 +645,62 @@ async def _grip(
     return result
 
 
+def _center_mm(opening: float) -> float:
+    """Jaw midpoint along the tool x axis for an opening, from the jaw tips of the model."""
+    table = knowledge()["gripper"]["center_mm"]
+    place = min(max(opening, 0.0), 1.0) * (len(table) - 1)
+    low = min(int(place), len(table) - 2)
+    return table[low] + (place - low) * (table[low + 1] - table[low])
+
+
+async def _centered(
+    arm: LeasedArm, station: StationClient, opening: float
+) -> CommandResult:
+    """Set the gripper while shifting the tool so the jaw midpoint stays put."""
+    state = await station.arm(ARM).state()
+    tool, now = state.tool, state.gripper_opening
+    if tool is None or now is None:
+        return await _grip(arm, station, opening)
+    shift = (_center_mm(now) - _center_mm(opening)) / 1000
+    if abs(shift) < 0.001:
+        return await _grip(arm, station, opening)
+    axis = _rotate(tool.quaternion, (1.0, 0.0, 0.0))
+    parts = [1 - step / 8 for step in range(8)]
+    targets = [
+        [p + part * shift * a for p, a in zip(tool.position, axis, strict=True)]
+        for part in parts
+    ]
+    missing = [2000 * (1 - part) * abs(shift) for part in parts]
+    found = await _reaching(
+        reach.Reacher(station, None, "grip"), tool, targets, missing, yaws=False
+    )
+    if found is None:
+        print("  cannot shift to keep the opening centered here, moving the jaw only")
+        return await _grip(arm, station, opening)
+    index, orientation, pitch, _ = found
+    part, target = parts[index], targets[index]
+    await arm.run_action_sequence(
+        [
+            ActionSequenceMove(
+                goal=ActionSequencePoseMovement(
+                    position=target, orientation=orientation
+                ),
+                gripper_opening=opening,
+            )
+        ]
+    )
+    off = (1 - part) * abs(shift) * 1000
+    tail = f", {off:.0f} mm off center, as far as it reaches" if part < 1 else ""
+    if pitch:
+        tail += f", tilted the jaws {pitch:+.0f} deg"
+    print(
+        f"  shifted {part * shift * 1000:+.0f} mm along the jaws to keep the opening "
+        f"centered{tail}",
+        flush=True,
+    )
+    return await _grip(arm, station, opening)
+
+
 async def run(skill: Skill, station: StationClient, lease: Lease) -> bool:
     """Run one skill, print its outcome and where the tool ended, True when it completed."""
     arm = lease.arm(ARM)
@@ -668,10 +727,12 @@ async def run(skill: Skill, station: StationClient, lease: Lease) -> bool:
     elif skill.name == "rehome":
         result = await arm.rehome()
     elif skill.name == "gripper":
-        result = await _grip(arm, station, skill.value)
+        result = await _centered(arm, station, skill.value)
     elif skill.name == "gripper_step":
         opening = (await station.arm(ARM).state()).gripper_opening or 0.0
-        result = await _grip(arm, station, min(max(opening + skill.value, 0.0), 1.0))
+        result = await _centered(
+            arm, station, min(max(opening + skill.value, 0.0), 1.0)
+        )
     elif skill.name == "joint":
         state = await station.arm(ARM).state()
         joints = list(state.commanded_joints or state.measured_joints)
