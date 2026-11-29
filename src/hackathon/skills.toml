@@ -69,11 +69,11 @@ column_mm = 2
 jump_rad = 0.3
 rate_hz = 20
 settle_s = 0.3
-lag_mm = 15
+lag_mm = 20
 stall_fraction = 0.25
 stall_s = 0.15
 effort_joints = [1, 2, 3]
-effort_jump = 15
+effort_jump = 30
 
 [reset]
 joints = [0.0, -0.1411, -0.0682, 1.6056, -1.5222]
