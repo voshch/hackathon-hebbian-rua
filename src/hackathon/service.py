@@ -296,7 +296,7 @@ def _arm_status(station: str, media: str) -> str:
         async with asyncio.timeout(3.0):
             async with StationClient(station, media_server=media) as client:
                 state = await client.arm(ARM).state()
-                return f"{state.mode.value}: {state.status}"
+                return f"{state.mode.value}: {state.fault or state.active_trip}"
 
     try:
         return asyncio.run(query())

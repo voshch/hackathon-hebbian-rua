@@ -197,8 +197,8 @@ def _stack_options(settings: Settings) -> list[Decorator]:
         click.option(
             "--simulate/--no-simulate",
             default=settings.real_simulate,
-            help="with --real, drive RUA's lag simulator instead of the servos, to "
-            f"test without hardware (now {settings.real_simulate}: "
+            help="with --real, drive RUA's no-physics stand-in instead of the servos, "
+            f"to test without hardware (now {settings.real_simulate}: "
             f"{SOURCES.format('REAL_SIMULATE')})",
         ),
     ]
@@ -534,7 +534,7 @@ def build_cli(settings: Settings, tokens: list[str]) -> click.Group:
     @cli.command(
         short_help="serve only the scene to a station you started with `rua serve`",
         help="Connect the scene to a station started with "
-        "`rua serve --profile so101-sim --work-directory DIR`.",
+        "`rua serve --profile so101-sim-only-no-real-arm --work-directory DIR`.",
     )
     @click.argument("work_directory", type=click.Path(path_type=Path))
     @_bind_option()

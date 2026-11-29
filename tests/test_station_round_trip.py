@@ -1,4 +1,5 @@
 import asyncio
+import math
 import socket
 import threading
 from collections.abc import Iterator
@@ -117,7 +118,7 @@ def test_jaw_direction_points_from_the_tool_to_the_moving_jaw(stack: Stack) -> N
                 assert (await moving.set_gripper(OPEN)).completed
                 for yaw in (0.0, 90.0):
                     orientation = GraspOrientation(
-                        approach=NamedApproach.down, jaw_yaw_degrees=yaw
+                        approach=NamedApproach.down, jaw_yaw_radians=math.radians(yaw)
                     )
                     moved = await moving.move_to_pose(
                         [0.22, 0.0, 0.08], orientation, max_joint_speed=SPEED

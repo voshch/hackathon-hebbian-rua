@@ -1,13 +1,13 @@
 """Gemini drives the arm through RUA's robot tools, one instruction at a time."""
 
 import json
-from collections.abc import Iterator, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 
 from google.genai import types
 from hebbian_rua import RobotTools, RobotToolSpec
+from hebbian_rua.client.llm.gemini import GeminiRobotTools
 from hebbian_rua.client.llm.robot_tools import CallWrapper
 from hebbian_rua.client.llm.types import RobotToolCall, RobotToolResult
-from hebbian_rua.gemini import GeminiRobotTools
 
 from hackathon.agent import Agent, Context
 from hackathon.rehearse import ARM
@@ -60,19 +60,27 @@ class FinishingRobotTools(RobotTools):
         wrap: CallWrapper | None = None,
         *,
         expected_revision: int | None = None,
+        expected_revisions: Mapping[str, int] | None = None,
     ) -> list[RobotToolResult]:
         if not any(call.name == FINISH.name for call in calls):
             return await super().execute(
-                calls, wrap, expected_revision=expected_revision
+                calls,
+                wrap,
+                expected_revision=expected_revision,
+                expected_revisions=expected_revisions,
             )
         arguments = calls[0].arguments
         if len(calls) != 1 or not (
             isinstance(arguments, dict) and isinstance(arguments.get("reason"), str)
         ):
             error = "Call finish alone with a reason, this batch was not executed."
-            return [RobotToolResult(call, error, is_error=True) for call in calls]
+            return [
+                RobotToolResult(call, error, is_error=True, data=error)
+                for call in calls
+            ]
         self.finish_reason = arguments["reason"]
-        return [RobotToolResult(calls[0], json.dumps({"finished": True}), False)]
+        finished = {"finished": True}
+        return [RobotToolResult(calls[0], json.dumps(finished), False, data=finished)]
 
 
 def _outcomes(value: object, label: str = "") -> Iterator[tuple[str, int, str]]:
@@ -129,6 +137,7 @@ class Simple(Agent):
         ) = None
         self._history: list[types.Content] = []
         self._latest_view: int | None = None
+        self._revisions: Mapping[str, int] = {}
 
     async def _connect(
         self,
@@ -157,7 +166,8 @@ class Simple(Agent):
         with activity("reading the cameras"):
             view = await tools.observe()
         self._latest_view = len(self._history)
-        self._history.append(view)
+        self._history.append(view.message)
+        self._revisions = view.revisions
 
     def _show(self, task: str, results: list[RobotToolResult]) -> None:
         with (self.context.record / "transcript.jsonl").open("a") as transcript:
@@ -189,8 +199,9 @@ class Simple(Agent):
             response = await self.context.gemini.generate(self._history, config)
             calls = [call.name or "a tool" for call in response.function_calls or []]
             with activity(f"running {', '.join(calls)}"):
-                turn = await tools.execute(response)
+                turn = await tools.execute(response, expected_revisions=self._revisions)
             self._history.extend(turn.messages)
+            self._revisions = turn.observed_revisions or self._revisions
             self._show(task, turn.results)
             if robot.finish_reason is not None:
                 print(f"finished: {robot.finish_reason}", flush=True)

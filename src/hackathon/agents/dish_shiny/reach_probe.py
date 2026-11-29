@@ -18,7 +18,7 @@ from pathlib import Path
 from hebbian_rua import StationClient
 from hebbian_rua.client.contract.station_api import ArmMode
 from hebbian_rua.client.environment import load_environment
-from hebbian_rua.client.station_client import DEFAULT_MEDIA_SERVER, DEFAULT_SERVER
+from hebbian_rua.client.station_types import DEFAULT_SERVER
 
 from hackathon.agents.dish_shiny.dish_rack import EffortLimit, down, recover
 
@@ -106,9 +106,9 @@ def main() -> None:
     parser.add_argument("--step", type=float, default=0.03)
     parser.add_argument("--min-radius", type=float, default=0.08)
     parser.add_argument("--max-radius", type=float, default=0.42)
-    parser.add_argument("--arm", default="follower")
+    parser.add_argument("--arm", default="arm")
     parser.add_argument("--server", default=DEFAULT_SERVER)
-    parser.add_argument("--media-server", default=DEFAULT_MEDIA_SERVER)
+    parser.add_argument("--media-server")
     parser.add_argument("--out", default="/tmp/reach.json")
     arguments = parser.parse_args()
     rows = asyncio.run(probe(arguments))

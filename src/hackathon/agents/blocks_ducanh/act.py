@@ -69,7 +69,7 @@ def orientations(x: float, y: float) -> list[GraspOrientation]:
                     )
                 )
     options = [
-        GraspOrientation(approach=approach, jaw_yaw_degrees=float(yaw))
+        GraspOrientation(approach=approach, jaw_yaw_radians=math.radians(yaw))
         for approach in approaches
         for yaw in YAWS_DEGREES
     ]
@@ -114,7 +114,7 @@ def jaw_direction(orientation: GraspOrientation) -> list[float]:
         n[2] * e0[0] - n[0] * e0[2],
         n[0] * e0[1] - n[1] * e0[0],
     ]
-    yaw = math.radians(orientation.jaw_yaw_degrees)
+    yaw = orientation.jaw_yaw_radians
     return [
         -(u * math.cos(yaw) + v * math.sin(yaw)) for u, v in zip(e0, e1, strict=True)
     ]

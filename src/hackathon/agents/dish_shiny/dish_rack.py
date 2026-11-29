@@ -28,7 +28,7 @@ from hebbian_rua.client.contract.station_api import (
     NamedApproach,
 )
 from hebbian_rua.client.environment import load_environment
-from hebbian_rua.client.station_client import DEFAULT_MEDIA_SERVER, DEFAULT_SERVER
+from hebbian_rua.client.station_types import DEFAULT_SERVER
 from PIL import Image
 from pydantic import BaseModel
 
@@ -85,7 +85,7 @@ class Seen(BaseModel):
     objects: list[SeenObject]
 
 
-DOWN = GraspOrientation(approach=NamedApproach.down, jaw_yaw_degrees=90.0)
+DOWN = GraspOrientation(approach=NamedApproach.down, jaw_yaw_radians=math.pi / 2)
 # The opening and lean that held the plate: jaw open, tipped 15 degrees at the lip.
 GRIPPER_OPEN = 0.8
 TILT_DEGREES = float(os.environ.get("DISH_TILT_DEGREES", "15"))
@@ -98,7 +98,9 @@ class EffortLimit(RuntimeError):
 def down(side_degrees: float = 90.0) -> GraspOrientation:
     """Straight down, jaws closing along the pinch direction. 90 is the +Y face."""
     yaw = (side_degrees + 180.0) % 360.0 - 180.0
-    return GraspOrientation(approach=NamedApproach.down, jaw_yaw_degrees=yaw)
+    return GraspOrientation(
+        approach=NamedApproach.down, jaw_yaw_radians=math.radians(yaw)
+    )
 
 
 def tilted(
@@ -115,7 +117,7 @@ def tilted(
         ]
     )
     wrapped = (yaw + 180.0) % 360.0 - 180.0
-    return GraspOrientation(approach=approach, jaw_yaw_degrees=wrapped)
+    return GraspOrientation(approach=approach, jaw_yaw_radians=math.radians(wrapped))
 
 
 def rim_tool(
@@ -473,9 +475,9 @@ async def run_task(station: StationClient, model: str, arm_name: str) -> None:
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--model", default="gemini-4-carbon")
-    parser.add_argument("--arm", default="follower")
+    parser.add_argument("--arm", default="arm")
     parser.add_argument("--server", default=DEFAULT_SERVER)
-    parser.add_argument("--media-server", default=DEFAULT_MEDIA_SERVER)
+    parser.add_argument("--media-server")
     arguments = parser.parse_args()
     load_environment()
 

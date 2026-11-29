@@ -41,7 +41,7 @@ own event loop. `self.context` holds:
 | Field | What it is |
 |---|---|
 | `station` | RUA `StationClient`, connected |
-| `lease` | RUA `Lease`, held, with the arm enabled; `lease.arm("follower")` moves it |
+| `lease` | RUA `Lease`, held, with the arm enabled; `lease.arm("arm")` moves it |
 | `scenario` | the running `Scenario` in the simulator, `None` on the real arm |
 | `gemini` | `hackathon.gemini.Gemini` for `context.gemini.model` |
 | `record` | a fresh folder, `data/agents/<name>/<time>/`, for anything the run saves |
@@ -67,9 +67,9 @@ Make every Gemini call through `context.gemini`, so it counts toward the cost:
 
 ```python
 from hebbian_rua import RobotTools
-from hebbian_rua.gemini import GeminiRobotTools
+from hebbian_rua.client.llm.gemini import GeminiRobotTools
 
-robot = RobotTools(self.context.station, self.context.lease, "follower", ["sim_top"])
+robot = RobotTools(self.context.station, self.context.lease, "arm", ["sim_top"])
 tools = GeminiRobotTools(robot)
 response = await self.context.gemini.generate(messages, config)
 turn = await tools.execute(response)

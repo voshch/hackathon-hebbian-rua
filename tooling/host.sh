@@ -60,8 +60,9 @@ export HOST_UID HOST_GID
 NAME=${HACKATHON_CONTAINER:-hackathon}
 IMAGE=hackathon:latest
 HACKATHON_RUA_CONFIG=${HACKATHON_RUA_CONFIG:-$HOME/.config/rua}
-HACKATHON_LEROBOT=${HACKATHON_LEROBOT:-$HOME/.cache/huggingface/lerobot}
-export HACKATHON_RUA_CONFIG HACKATHON_LEROBOT
+HACKATHON_SO101_CONFIG=${HACKATHON_SO101_CONFIG:-${SO101_SETUP_DIRECTORY:-$HOME/.config/so101-setup}}
+HACKATHON_LIVEKIT=${HACKATHON_LIVEKIT:-$HOME/.livekit}
+export HACKATHON_RUA_CONFIG HACKATHON_SO101_CONFIG HACKATHON_LIVEKIT
 REAL=0
 GPU=${HACKATHON_GPU:-auto}
 DEFAULT_URL="http://127.0.0.1:${HACKATHON_WEB_PORT:-9090}/?url=rerun+http://127.0.0.1:${HACKATHON_GRPC_PORT:-9876}/proxy"
@@ -239,7 +240,7 @@ prepare_real() {
     echo "run natively instead: uv sync && uv run hk up --real" >&2
     exit 1
   fi
-  mkdir -p "$HACKATHON_RUA_CONFIG" "$HACKATHON_LEROBOT"
+  mkdir -p "$HACKATHON_RUA_CONFIG" "$HACKATHON_SO101_CONFIG" "$HACKATHON_LIVEKIT"
   if is_running && has_devices; then
     return
   fi
@@ -247,7 +248,7 @@ prepare_real() {
     echo "--real needs $NAME recreated with USB devices, but a stack runs in it. hk down first." >&2
     exit 1
   fi
-  echo "recreating $NAME with access to USB devices, $HACKATHON_RUA_CONFIG and $HACKATHON_LEROBOT"
+  echo "recreating $NAME with access to USB devices, $HACKATHON_RUA_CONFIG, $HACKATHON_SO101_CONFIG and $HACKATHON_LIVEKIT"
   do_up
 }
 

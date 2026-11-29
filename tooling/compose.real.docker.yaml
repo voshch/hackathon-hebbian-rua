@@ -3,7 +3,8 @@ services:
     volumes:
       - /dev:/dev
       - ${HACKATHON_RUA_CONFIG}:/home/dev/.config/rua:ro
-      - ${HACKATHON_LEROBOT}:/home/dev/.cache/huggingface/lerobot:ro
+      - ${HACKATHON_SO101_CONFIG}:/home/dev/.config/so101-setup:ro
+      - ${HACKATHON_LIVEKIT}:/home/dev/.livekit:ro
     device_cgroup_rules:
       - "c 81:* rmw"
       - "c 166:* rmw"

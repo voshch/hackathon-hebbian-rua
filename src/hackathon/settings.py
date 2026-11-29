@@ -11,7 +11,7 @@ class Settings:
     """Defaults for `hk up` and `hk sim`. Flags override these."""
 
     scenario: str = "blocks"
-    profile: str = "so101-sim"
+    profile: str = "so101-sim-only-no-real-arm"
     rerun: bool = True
     record: bool = False
     web_port: int = 9090

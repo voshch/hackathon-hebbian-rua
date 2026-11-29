@@ -20,7 +20,7 @@ from hackathon.sim.simulator import Simulator, serve
 
 log = logging.getLogger(__name__)
 
-DEFAULT_PROFILE = "so101-sim"
+DEFAULT_PROFILE = "so101-sim-only-no-real-arm"
 STOP_GRACE_SECONDS = 15.0
 STARTUP_POLL_SECONDS = 0.1
 
@@ -50,7 +50,11 @@ def station(
     """`rua serve`, stopped with SIGINT on exit. A work directory means a simulated arm."""
     command = [rua_executable(), "serve", "--profile", profile]
     if work_directory is not None:
-        command += ["--work-directory", str(work_directory)]
+        command += [
+            "--work-directory",
+            str(work_directory),
+            "--local-only-no-remote-cameras",
+        ]
     command += [
         "--http-address",
         f"{bind}:{http_port}",
@@ -146,7 +150,7 @@ def run_real(
     signal.signal(signal.SIGTERM, _interrupt)
     extra = tuple(argument for spec in cameras for argument in ("--camera", spec))
     if simulate:
-        extra += ("--simulate",)
+        extra += ("--no-physics-stand-in",)
     with station(
         None,
         profile=_profile_argument(profile),

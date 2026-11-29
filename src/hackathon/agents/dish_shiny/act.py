@@ -40,7 +40,8 @@ class HandlePose:
     @property
     def orientation(self) -> GraspOrientation:
         return GraspOrientation(
-            approach=NamedApproach.down, jaw_yaw_degrees=self.jaw_yaw_degrees
+            approach=NamedApproach.down,
+            jaw_yaw_radians=math.radians(self.jaw_yaw_degrees),
         )
 
 
@@ -58,7 +59,8 @@ class DropPose:
     @property
     def orientation(self) -> GraspOrientation:
         return GraspOrientation(
-            approach=NamedApproach.down, jaw_yaw_degrees=self.jaw_yaw_degrees
+            approach=NamedApproach.down,
+            jaw_yaw_radians=math.radians(self.jaw_yaw_degrees),
         )
 
 

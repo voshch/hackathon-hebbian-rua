@@ -11,7 +11,7 @@ from typing import Literal
 from hebbian_rua import RobotTools, StationClient
 from hebbian_rua.client.contract.station_api import ArmMode
 from hebbian_rua.client.environment import load_environment
-from hebbian_rua.client.station_client import DEFAULT_MEDIA_SERVER, DEFAULT_SERVER
+from hebbian_rua.client.station_types import DEFAULT_SERVER
 
 type Provider = Literal["openai", "anthropic", "gemini"]
 
@@ -21,37 +21,37 @@ Do not call preview_pose or observe. Do not change a position, approach, or jaw 
 Every step is approach down, jaw_yaw_degrees 90, kind grasp.
 The tip is 2.5 cm past the cube center toward +Y, so the moving jaw closes on the cube.
 A close that stops short of fully shut means the cube is in the jaw. Continue.
-Carry at z 0.08. Do not go to z 0.16.
+Carry at z 80 mm. Do not go to z 160 mm.
 
 Blue.
-1. gripper_opening 0.8 and position [0.22, 0.065, 0.08]
-2. position [0.22, 0.065, 0.02]
+1. gripper_opening 0.8 and position_mm [220, 65, 80]
+2. position_mm [220, 65, 20]
 3. gripper_opening 0
-4. position [0.22, 0.065, 0.08]
-5. position [0.18, -0.095, 0.08]
-6. position [0.18, -0.095, 0.04]
+4. position_mm [220, 65, 80]
+5. position_mm [180, -95, 80]
+6. position_mm [180, -95, 40]
 7. gripper_opening 0.8
-8. position [0.18, -0.095, 0.08]
+8. position_mm [180, -95, 80]
 
 Red.
-1. gripper_opening 0.8 and position [0.30, -0.075, 0.08]
-2. position [0.30, -0.075, 0.02]
+1. gripper_opening 0.8 and position_mm [300, -75, 80]
+2. position_mm [300, -75, 20]
 3. gripper_opening 0
-4. position [0.30, -0.075, 0.08]
-5. position [0.18, 0.145, 0.08]
-6. position [0.18, 0.145, 0.04]
+4. position_mm [300, -75, 80]
+5. position_mm [180, 145, 80]
+6. position_mm [180, 145, 40]
 7. gripper_opening 0.8
-8. position [0.18, 0.145, 0.08]
+8. position_mm [180, 145, 80]
 
 Green.
-1. gripper_opening 0.8 and position [0.32, 0.125, 0.08]
-2. position [0.32, 0.125, 0.02]
+1. gripper_opening 0.8 and position_mm [320, 125, 80]
+2. position_mm [320, 125, 20]
 3. gripper_opening 0
-4. position [0.32, 0.125, 0.08]
-5. position [0.26, 0.025, 0.08]
-6. position [0.26, 0.025, 0.04]
+4. position_mm [320, 125, 80]
+5. position_mm [260, 25, 80]
+6. position_mm [260, 25, 40]
 7. gripper_opening 0.8
-8. position [0.26, 0.025, 0.08]
+8. position_mm [260, 25, 80]
 """
 
 
@@ -91,7 +91,7 @@ def show_results(results: list[object]) -> None:
 async def run_openai(
     robot: RobotTools, task: str, model: str, instructions: str
 ) -> None:
-    from hebbian_rua.openai import OpenAIRobotTools
+    from hebbian_rua.client.llm.openai import OpenAIRobotTools
     from openai import AsyncOpenAI
     from openai.types.responses import ResponseInputItemParam
 
@@ -99,14 +99,17 @@ async def run_openai(
     messages: list[ResponseInputItemParam] = [{"role": "user", "content": task}]
     async with AsyncOpenAI() as client:
         while True:
-            messages.append(await robot_tools.observe())
+            observation = await robot_tools.observe()
+            messages.append(observation.message)
             response = await client.responses.create(
                 model=model,
                 instructions=instructions,
                 tools=robot_tools.tools,
                 input=messages,
             )
-            turn = await robot_tools.execute(response)
+            turn = await robot_tools.execute(
+                response, expected_revisions=observation.revisions
+            )
             messages.extend(turn.messages)
             if turn.should_stop or not turn.results:
                 print(response.output_text)
@@ -119,13 +122,14 @@ async def run_anthropic(
 ) -> None:
     from anthropic import AsyncAnthropic
     from anthropic.types import MessageParam
-    from hebbian_rua.anthropic import AnthropicRobotTools
+    from hebbian_rua.client.llm.anthropic import AnthropicRobotTools
 
     robot_tools = AnthropicRobotTools(robot)
     messages: list[MessageParam] = [{"role": "user", "content": task}]
     async with AsyncAnthropic() as client:
         while True:
-            messages.append(await robot_tools.observe())
+            observation = await robot_tools.observe()
+            messages.append(observation.message)
             response = await client.messages.create(
                 model=model,
                 max_tokens=4096,
@@ -133,7 +137,9 @@ async def run_anthropic(
                 tools=robot_tools.tools,
                 messages=messages,
             )
-            turn = await robot_tools.execute(response)
+            turn = await robot_tools.execute(
+                response, expected_revisions=observation.revisions
+            )
             messages.extend(turn.messages)
             if turn.should_stop or not turn.results:
                 print(
@@ -190,10 +196,10 @@ if __name__ == "__main__":
         "--provider", choices=["openai", "anthropic", "gemini"], default="gemini"
     )
     parser.add_argument("--model", default="gemini-4-carbon")
-    parser.add_argument("--arm", default="follower")
+    parser.add_argument("--arm", default="arm")
     parser.add_argument("--camera", action="append", default=[])
     parser.add_argument("--server", default=DEFAULT_SERVER)
-    parser.add_argument("--media-server", default=DEFAULT_MEDIA_SERVER)
+    parser.add_argument("--media-server")
     arguments = parser.parse_args()
     load_environment()
 

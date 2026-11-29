@@ -26,7 +26,7 @@ from hackathon.sim.scene import (
 
 log = logging.getLogger(__name__)
 
-ARM = "follower"
+ARM = "arm"
 CAMERA_SOCKET = "scene.camera.sock"
 RENDER_SIZE = (640, 480)
 
@@ -173,7 +173,10 @@ class CameraServer:
         request = json.loads(lines.readline() or b"{}")
         body = b""
         if request.get("list"):
-            reply: dict[str, object] = {"names": list(CAMERAS)}
+            reply: dict[str, object] = {
+                "names": list(CAMERAS),
+                "available": list(CAMERAS),
+            }
         elif (view := CAMERAS.get(request.get("camera", ""))) is not None:
             body = self._renderer.jpeg(view, *RENDER_SIZE)
             reply = {"bytes": len(body)}

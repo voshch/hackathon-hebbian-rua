@@ -15,7 +15,7 @@ from collections import Counter
 from hebbian_rua import StationClient
 from hebbian_rua.client.contract.station_api import ArmMode
 from hebbian_rua.client.environment import load_environment
-from hebbian_rua.client.station_client import DEFAULT_MEDIA_SERVER, DEFAULT_SERVER
+from hebbian_rua.client.station_types import DEFAULT_SERVER
 
 from hackathon.agents.dish_shiny.dish_rack import (
     DEFAULTS,
@@ -85,9 +85,9 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--trials", type=int, default=TRIALS)
     parser.add_argument("--item", default="deep plate")
-    parser.add_argument("--arm", default="follower")
+    parser.add_argument("--arm", default="arm")
     parser.add_argument("--server", default=DEFAULT_SERVER)
-    parser.add_argument("--media-server", default=DEFAULT_MEDIA_SERVER)
+    parser.add_argument("--media-server")
     arguments = parser.parse_args()
     if arguments.trials < 1:
         raise SystemExit("--trials must be at least 1")

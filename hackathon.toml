@@ -1,5 +1,5 @@
 scenario = "blocks"
-profile = "so101-sim"
+profile = "so101-sim-only-no-real-arm"
 rerun = true
 record = false
 

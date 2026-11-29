@@ -43,7 +43,8 @@ def _orientation(tilted: bool, x: float, y: float) -> GraspOrientation:
     """
     if not tilted:
         return GraspOrientation(
-            approach=NamedApproach.down, jaw_yaw_degrees=JAW_YAW_DEGREES
+            approach=NamedApproach.down,
+            jaw_yaw_radians=math.radians(JAW_YAW_DEGREES),
         )
     tilt = math.radians(GREEN_TILT_DEGREES)
     outward = math.atan2(y, x)
@@ -54,7 +55,9 @@ def _orientation(tilted: bool, x: float, y: float) -> GraspOrientation:
             -math.cos(tilt),
         ]
     )
-    return GraspOrientation(approach=approach, jaw_yaw_degrees=JAW_YAW_DEGREES)
+    return GraspOrientation(
+        approach=approach, jaw_yaw_radians=math.radians(JAW_YAW_DEGREES)
+    )
 
 
 async def _move(

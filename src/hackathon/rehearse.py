@@ -12,12 +12,12 @@ from hebbian_rua.client.contract.station_api import (
     QuaternionOrientation,
 )
 from hebbian_rua.client.station_client import (
-    DEFAULT_SERVER,
     JointSpeedRadiansPerSecond,
     WorldPositionMeters,
 )
+from hebbian_rua.client.station_types import DEFAULT_SERVER
 
-ARM = "follower"
+ARM = "arm"
 SPEED = JointSpeedRadiansPerSecond(1.0)
 JOINT_TARGET = (0.3, -1.0, 1.0, 0.8, 0.0)
 
@@ -53,7 +53,7 @@ async def wait_for_station(station: StationClient, timeout_seconds: float) -> No
                     continue
                 if arm.mode in READY_MODES:
                     return
-                status = f"{arm.mode}: {arm.status}"
+                status = f"{arm.mode}: {arm.fault or arm.active_trip}"
                 await asyncio.sleep(0.5)
     except TimeoutError:
         raise TimeoutError(

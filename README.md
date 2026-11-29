@@ -189,7 +189,7 @@ Defaults for these flags live in `hackathon.toml` at the repo root. A
 
 ```toml
 scenario = "blocks"
-profile = "so101-sim"
+profile = "so101-sim-only-no-real-arm"
 rerun = true
 record = false
 
@@ -242,14 +242,20 @@ and start it like the simulator:
 ```
 
 On the host, `--real` recreates the container with `/dev` (serial and video
-devices), `~/.config/rua` and `~/.cache/huggingface/lerobot` passed in, and the
+devices), `~/.config/rua`, `~/.livekit` and the arm registry passed in, and the
 container keeps them until `./hk compose down`. Rerun mirrors the arm from the
 station's measured joints (about 10 updates a second) and shows the configured
 cameras. Docker on macOS cannot pass USB devices, so on a Mac run natively:
 `uv run hk up --real`. Podman support for `--real` is untested.
 
-Without hardware, `--simulate` drives RUA's built-in lag simulator through the
-real profile, which still needs a calibration file.
+The station takes each arm's setup and calibration from a checkout of
+[so101-arm-configs](https://github.com/Hebbian-Robotics/so101-arm-configs),
+`~/.config/so101-setup` unless `SO101_SETUP_DIRECTORY` or
+`HACKATHON_SO101_CONFIG` names another, and LiveKit from `lk cloud auth` or the
+`LIVEKIT_*` keys in `.env`.
+
+Without hardware, `--simulate` drives RUA's no-physics stand-in through the
+real profile.
 
 ## Scenarios
 

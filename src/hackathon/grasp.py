@@ -50,7 +50,7 @@ class Grasp:
         return cls(
             x + JAW_CENTER_METERS * math.cos(math.radians(yaw)),
             y + JAW_CENTER_METERS * math.sin(math.radians(yaw)),
-            GraspOrientation(approach=approach, jaw_yaw_degrees=yaw),
+            GraspOrientation(approach=approach, jaw_yaw_radians=math.radians(yaw)),
         )
 
 
@@ -111,7 +111,10 @@ class Motion:
             return await self._abort("the jaws closed on nothing")
         if failure := await self._moves(grasp, (ABOVE_METERS,)):
             return await self._abort(failure)
-        return True, f"holding at yaw {grasp.orientation.jaw_yaw_degrees:.0f}"
+        return (
+            True,
+            f"holding at yaw {math.degrees(grasp.orientation.jaw_yaw_radians):.0f}",
+        )
 
     async def place(self, x: float, y: float, height: float) -> str:
         """Carry the held object over (x, y), lower the tool point to height, release, lift."""
@@ -119,4 +122,7 @@ class Motion:
         failure = await self._moves(grasp, (ABOVE_METERS, height))
         await self._arm.set_gripper(OPEN)
         failure = failure or await self._moves(grasp, (ABOVE_METERS,))
-        return failure or f"released at yaw {grasp.orientation.jaw_yaw_degrees:.0f}"
+        return (
+            failure
+            or f"released at yaw {math.degrees(grasp.orientation.jaw_yaw_radians):.0f}"
+        )

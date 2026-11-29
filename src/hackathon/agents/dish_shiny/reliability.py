@@ -26,7 +26,7 @@ from pathlib import Path
 from hebbian_rua import StationClient
 from hebbian_rua.client.contract.station_api import ArmMode
 from hebbian_rua.client.environment import load_environment
-from hebbian_rua.client.station_client import DEFAULT_MEDIA_SERVER, DEFAULT_SERVER
+from hebbian_rua.client.station_types import DEFAULT_SERVER
 
 from hackathon.agents.dish_shiny.act import grasp_handle, jaw_yaw, place_utensil
 from hackathon.agents.dish_shiny.config import (
@@ -383,9 +383,9 @@ def main() -> None:
     parser.add_argument("--trials", type=int, default=TRIALS)
     parser.add_argument("--seed", type=int, default=SEED)
     parser.add_argument("--model", default="gemini-4-carbon")
-    parser.add_argument("--arm", default="follower")
+    parser.add_argument("--arm", default="arm")
     parser.add_argument("--server", default=DEFAULT_SERVER)
-    parser.add_argument("--media-server", default=DEFAULT_MEDIA_SERVER)
+    parser.add_argument("--media-server")
     parser.add_argument("--record", default="/tmp/dish-trials.jsonl")
     parser.add_argument(
         "--any-reach",
