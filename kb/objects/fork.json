@@ -20,7 +20,6 @@
       ],
       "pitfalls": [
         "Close the gripper fully before facing the fork, so the closed jaws keep the wrist camera's view aligned.",
-        "Stop the descent at 20 mm above the table, lower (15 mm) is too far.",
         "Align the jaws perpendicular to the handle in one turn before lowering, not in small steps."
       ],
       "poses": [
@@ -88,9 +87,7 @@
             "up 10cm",
             "tilt up"
           ],
-          "pitfalls": [
-            "Stop the descent at 20 mm above the table, lower (15 mm) is too far."
-          ],
+          "pitfalls": [],
           "kept": 3
         }
       ],
