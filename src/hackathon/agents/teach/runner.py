@@ -21,7 +21,7 @@ from pydantic import BaseModel
 from hackathon import kb, locate, skills
 from hackathon.rehearse import ARM
 
-HELD_OPENING = 0.03
+HELD_OPENING = 0.005
 HELD_MAX = 0.5
 LIVE = {"contact"}
 GRIP = Path(__file__).with_name("grip.toml")
