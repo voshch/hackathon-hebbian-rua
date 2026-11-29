@@ -11,9 +11,11 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from simdemo.constants import CADDY_COMPARTMENTS, SLOT_MARGIN_MM
-from simdemo.skills_insert_utensil import insert_utensil_handle_first
-from simdemo.sim import SimStation
+pytest.importorskip("simdemo")
+
+from simdemo.constants import CADDY_COMPARTMENTS, SLOT_MARGIN_MM  # noqa: E402
+from simdemo.sim import SimStation  # noqa: E402
+from simdemo.skills_insert_utensil import insert_utensil_handle_first  # noqa: E402
 
 
 @pytest.fixture

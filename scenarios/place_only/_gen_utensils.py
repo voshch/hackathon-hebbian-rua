@@ -5,7 +5,11 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from hackathon.agents.place.catalog import load_catalog, print_balance_report
+from hackathon.agents.place.catalog import (
+    UtensilSpec,
+    load_catalog,
+    print_balance_report,
+)
 
 OUT = Path(__file__).resolve().parents[3] / "scenarios" / "place_only" / "utensils.xml"
 # When run from /workspace/scenarios/place_only/_gen_utensils.py:
@@ -22,7 +26,7 @@ START = {
 }
 
 
-def _body(kind: str, spec, pos: tuple[float, float, float]) -> str:
+def _body(kind: str, spec: UtensilSpec, pos: tuple[float, float, float]) -> str:
     L = spec.total_length_m
     hl = spec.handle_length_m
     hd = spec.head_length_m
