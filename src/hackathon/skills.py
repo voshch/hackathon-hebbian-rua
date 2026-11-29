@@ -39,7 +39,7 @@ from hackathon.rehearse import ARM
 
 KNOWLEDGE = Path(__file__).with_name("skills.toml")
 JOINTS = ("pan", "lift", "elbow", "wrist", "roll")
-RELATIVE = {"jog", "joint", "gripper", "gripper_step", "upright", "level"}
+RELATIVE = {"jog", "joint", "gripper", "gripper_step", "upright", "level", "contact"}
 
 
 @cache
@@ -664,6 +664,76 @@ def _center_mm(opening: float) -> float:
     return table[low] + (place - low) * (table[low + 1] - table[low])
 
 
+async def _free(station: StationClient) -> None:
+    """Clear a trip where the arm stands, without rehoming it."""
+    arm = station.arm(ARM)
+    state = await arm.state()
+    cleared = await arm.clear_fault()
+    if state.recovery_issue is not None:
+        await arm.approve_recovery()
+    enabled = await arm.enable()
+    print(
+        f"  cleared the trip: {cleared.outcome}, enable {enabled.outcome}", flush=True
+    )
+
+
+async def _contact(station: StationClient, arm: LeasedArm) -> CommandResult | None:
+    """Lower straight down in small slow steps until a step stops short, then stop there."""
+    table = knowledge()["contact"]
+    tool = (await station.arm(ARM).state()).tool
+    if tool is None:
+        raise RuntimeError("the arm has no tool pose, is it enabled?")
+    x, y, start = tool.position
+    orientation = _turned(tool, list(tool.position))
+    step, slack = table["step_mm"] / 1000, table["slack_mm"] / 1000
+    travelled, result, why = 0.0, None, None
+    while travelled + step <= table["travel_mm"] / 1000 + 1e-9:
+        commanded = start - travelled - step
+        result = await arm.move_to_pose(
+            [x, y, commanded], orientation, max_joint_speed=table["speed"]
+        )
+        if result.outcome == "rejected":
+            why = "rejected"
+            break
+        if result.outcome == "tripped":
+            why = "tripped"
+            await _free(station)
+            break
+        now = (await station.arm(ARM).state()).tool
+        short = now is not None and now.position[2] - commanded > slack
+        if result.completed and result.was_limited and short:
+            why = "limit"
+            break
+        if not result.completed or short:
+            why = str(result.outcome)
+            break
+        travelled += step
+    end = (await station.arm(ARM).state()).tool
+    z = end.position[2] if end is not None else start - travelled
+    down = (start - z) * 1000
+    if why == "rejected" and down < 1:
+        print(
+            f"  cannot go straight down from here: {result.detail}",
+            flush=True,
+        )
+    elif why is None:
+        print(
+            f"  no contact after {down:.0f} mm down, at z={z * 1000:.0f} mm", flush=True
+        )
+    elif why == "limit":
+        print(
+            f"  no contact: the arm cannot go lower holding this orientation, stopped "
+            f"at z={z * 1000:.0f} mm after {down:.0f} mm down",
+            flush=True,
+        )
+    else:
+        print(
+            f"  contact at z={z * 1000:.0f} mm after {down:.0f} mm down ({why})",
+            flush=True,
+        )
+    return result
+
+
 async def _center_plan(
     station: StationClient, tool: PoseDescription, now: float, opening: float
 ) -> tuple[list[float], GraspOrientation, str] | None:
@@ -961,6 +1031,8 @@ async def run(skill: Skill, station: StationClient, lease: Lease) -> bool:
         else:
             joints[3] = _level_flex(state.tool, joints)
         result = await arm.move_to_joints(joints, max_joint_speed=speed)
+    elif skill.name == "contact":
+        result = await _contact(station, arm)
     elif skill.name == "learned":
         result = await arm.move_to_joints(list(skill.joints), max_joint_speed=speed)
     elif skill.name == "rehome":
