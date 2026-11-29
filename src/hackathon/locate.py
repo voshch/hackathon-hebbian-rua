@@ -23,6 +23,8 @@ PITFALLS = (
     f"Put {GAP} directly above the grip point, {NOT_JAW}.",
     "Keep the jaws fully closed while looking, so the wrist camera view stays aligned.",
     "Point the jaws straight down over the grip point before turning them.",
+    "The part must run vertically in the wrist image, straight out from the seam "
+    "between the jaws.",
     "Reach targets aim the jaw-gap center (point tip only for the fixed jaw tip), but a "
     "turn of the wrist can still shift the gap off the grip point: re-center after it.",
 )
@@ -81,7 +83,7 @@ async def _compare(
     frames: list[tuple[float, bytes]],
 ) -> Pick | None:
     """One Gemini call: which frame has the jaws most nearly across the part."""
-    parts: list[object] = []
+    parts = _reference(grip)
     for index, (_, jpeg) in enumerate(frames):
         parts.append(f"Frame {index}:")
         parts.append(types.Part.from_bytes(data=jpeg, mime_type="image/jpeg"))
@@ -89,7 +91,9 @@ async def _compare(
     parts.append(
         f"These are wrist camera frames of a robot gripper above the {name}, one per "
         "wrist roll angle. The two jaws stay fixed in the image, only the scene turns. "
-        f"best: the frame number where {grip.across} runs most nearly perpendicular to "
+        + ("best: the frame that matches the reference best. " if grip.target_image else "")
+        + ("Without a clear match, " if grip.target_image else "")
+        + f"best: the frame number where {grip.across} runs most nearly perpendicular to "
         "the line between the two jaw tips, so closing the jaws would pinch straight "
         f"across {grip.across}. perpendicular: whether that frame is within about 15 "
         "degrees of perpendicular. reason: what you judged by."
@@ -165,6 +169,21 @@ async def sweep(
     return "" if pick.perpendicular else f"no roll put the jaws across: {pick.reason}"
 
 
+REFERENCE = (
+    "Reference: this is the correct alignment. The part runs straight up the image "
+    "from the seam between the jaws."
+)
+
+
+def _reference(grip: kb.GripPoint) -> list[object]:
+    """The contact's target wrist frame as leading prompt parts, empty without one."""
+    if not grip.target_image:
+        return []
+    path = kb.root() / "objects" / grip.target_image
+    mime = "image/png" if path.suffix == ".png" else "image/jpeg"
+    return [REFERENCE, types.Part.from_bytes(data=path.read_bytes(), mime_type=mime)]
+
+
 def _above(entry: kb.ObjectEntry, clearance_mm: float) -> str:
     return (
         f"the lowest part of the gripper at least {clearance_mm / 10:g} cm above the "
@@ -230,11 +249,18 @@ async def _verify(
             f"pointing down, jaw yaw {math.degrees(arm.tool.orientation.jaw_yaw_radians):.0f} deg."
         )
     parts: list[object] = [
-        types.Part.from_bytes(data=b64decode(frame.jpeg_base64), mime_type="image/jpeg")
-        for frame in answer.cameras.values()
+        *_reference(grip),
+        *(
+            types.Part.from_bytes(
+                data=b64decode(frame.jpeg_base64), mime_type="image/jpeg"
+            )
+            for frame in answer.cameras.values()
+        ),
     ]
     parts.append(
-        f"This is the robot's wrist camera, taken with the arm state below.{pose} "
+        ("The last image is the robot's wrist camera now; across means it matches "
+         "the reference. " if grip.target_image else "")
+        + f"This is the robot's wrist camera, taken with the arm state below.{pose} "
         f"The gap between the jaws (the midpoint between both fingertips) should be "
         f"straight above {grip.part} of the {entry.name.replace('_', ' ')}, with the "
         f"jaws across {grip.across}. Judge the gap center, not the fixed jaw or any "

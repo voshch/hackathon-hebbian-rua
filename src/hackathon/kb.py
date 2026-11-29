@@ -50,6 +50,10 @@ class GripPoint(BaseModel):
         description="skill lines after locating that override the general pick, empty for the general ones",
     )
     pitfalls: list[str] = Field(default_factory=list)
+    target_image: str = Field(
+        default="",
+        description="wrist frame of the correct alignment, a file beside the object json",
+    )
     kept: int = 1
 
 

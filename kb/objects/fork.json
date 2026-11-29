@@ -145,7 +145,8 @@
       "opening": 0.25,
       "steps": [],
       "pitfalls": [],
-      "kept": 3
+      "kept": 3,
+      "target_image": "fork_target.png"
     }
   ],
   "default_contact": "neck"
