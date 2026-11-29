@@ -64,31 +64,39 @@ PLANE_Z = {"plate": 0.02, "dish": 0.02, "bowl": 0.04, "cup": 0.06, "other": 0.04
 HANDLE_Z = 0.013
 RACK_MARGIN = 0.01  # sightings this close to a slot, basket or caddy belong to the rack
 FRAME_Z = 0.005  # the real rack's wire frame on the table
-JAWS_FRACTION = (
-    0.4  # the jaws cover the bottom of a frame: about 25% in sim, 40% on the real arm
-)
+# The jaws cover the bottom of a frame: about 25% in the simulator, 40% on the arm.
+JAWS_FRACTION = 0.4
+MAT_MARGIN = 0.03  # sightings this far off the seen mat still count (rims overhang)
+RACK_BOX_MARGIN = 0.15  # a plate box may lie this far (of the rack's size) outside it
 # A plate fit worse than this (pixels of box mismatch) keeps its slot but not its lean.
 MAX_FIT_PX = 20.0
 
 PROMPT = """\
-The image is from a camera on a robot's wrist, looking at a tray or mat of kitchen
-items next to a dish rack with a small cutlery caddy. The yellow robot gripper in
-the foreground is not an item. List every item lying on the tray, the mat or the
-table. Leave out the rack, the caddy, and anything standing in them.
+The image is from a camera on a robot's wrist. Dishes and cutlery are set out on a
+grey mat (or a tray) next to a dish rack and a black cutlery caddy. The robot
+gripper in the foreground (yellow or white) is not an item.
+List only the items lying on the mat or tray. Leave out everything else: things on
+the bare table around it (cans, bottles, boxes, cables, electronics), the rack, the
+caddy, and anything standing in the rack or the caddy.
 label: exactly one of plate, shallow bowl, deep bowl, cup with handle,
-cup without handle, fork, spoon, teaspoon, knife, chopstick, lunchbox.
-point: [y, x] from 0 to 1000, the center for plates, bowls, cups and boxes, the
-middle of the handle for cutlery.
+cup without handle, fork, spoon, teaspoon, knife, chopstick.
+point: [y, x] from 0 to 1000, the center for plates, bowls and cups, the middle of
+the handle for cutlery.
 head_degrees: for cutlery, the direction the head points in the image, 0 is the
 right edge, 90 the top edge, from -180 to 180; 0 for everything else."""
 
 LOCATE = """\
-The image may show a white wire plate rack: a frame on the table with six upright
-wire loops and a black cutlery caddy hooked on one end. Number the loops 1 to 6
-from the caddy end, counting loops that are out of the image or hidden. For every
-loop you can see both legs of, give its number and the two points where its legs
-meet the frame on the table, [y, x] normalized 0-1000. Leave out a loop whose
-number you cannot tell. An empty list when no part of the rack is in the image."""
+The image may show parts of: a grey mat (or tray) with dishes and cutlery on it, a
+white wire plate rack (a frame on the table with six upright wire loops), and a
+black cutlery caddy (a narrow box with compartments) at one end of the rack.
+Points are [y, x] normalized 0-1000.
+loops: number the rack's loops 1 to 6 from the caddy end, counting loops that are
+out of the image or hidden. For every loop you can see both legs of, give its
+number and the two points where its legs meet the frame on the table. Leave out a
+loop whose number you cannot tell.
+caddy: the corners of the caddy's top opening that you can see.
+mat: the corners of the grey mat (or tray) that you can see.
+Leave a list empty for anything not in the image."""
 
 
 class Seen(BaseModel):
@@ -108,6 +116,8 @@ class LoopFeet(BaseModel):
 
 class Loops(BaseModel):
     loops: list[LoopFeet]
+    caddy: list[list[float]] = []
+    mat: list[list[float]] = []
 
 
 def latest_graph() -> SceneGraph:
@@ -225,7 +235,7 @@ async def observe(
             await _place_rack(gemini, graph, frames)
         fits = await asyncio.gather(
             *(
-                standing_plates(gemini, jpeg, cam, graph, *plate)
+                _plates_in_rack(gemini, jpeg, cam, graph, plate)
                 for _, jpeg, cam in frames
             )
         )
@@ -260,7 +270,11 @@ async def observe(
             f" {lean} (box fit {fitted.error:.1f} px)",
             flush=True,
         )
-    seen = [item for item in unique(sightings) if not _in_rack(graph, item)]
+    seen = [
+        item
+        for item in unique(sightings)
+        if not _in_rack(graph, item) and _on_mat(graph, item)
+    ]
     graph.observe(seen + [item for item, _, _ in best.values()])
     for gone in not_in_view_slots(graph, frames, plate[0]):
         print(f"  {gone}: not seen in its slot any more, dropped", flush=True)
@@ -294,6 +308,44 @@ def not_in_view_slots(
     for item_id in gone:
         del graph.items[item_id]
     return gone
+
+
+async def _plates_in_rack(
+    gemini: object,
+    jpeg: bytes,
+    camera: Camera,
+    graph: SceneGraph,
+    plate: tuple[float, float],
+) -> list[tuple[Item, Standing]]:
+    """Standing plates in one frame, asked only when a slot is in view, and kept only
+    when the box's centre lies where the rack shows in the frame: a frame of the
+    tray can make Gemini box a plate lying there as one standing in a rack."""
+    if not any(_sees(camera, jpeg, slot, plate[0]) for slot in graph.slots()):
+        return []
+    size = Image.open(io.BytesIO(jpeg)).size
+    corners = np.array(
+        [
+            [slot.x + dx, slot.y + dy, slot.z_lo + 0.01 + dz]
+            for slot in graph.slots()
+            for dx in (-slot.size_x / 2, slot.size_x / 2)
+            for dy in (-slot.size_y / 2, slot.size_y / 2)
+            for dz in (0.0, plate[0])
+        ]
+    )
+    pixels = camera.pixels(corners, size)
+    (u0, v0), (u1, v1) = pixels.min(axis=0), pixels.max(axis=0)
+    margin_u, margin_v = RACK_BOX_MARGIN * (u1 - u0), RACK_BOX_MARGIN * (v1 - v0)
+    found = await standing_plates(gemini, jpeg, camera, graph, *plate)  # type: ignore[arg-type]
+    kept = []
+    for item, fitted in found:
+        assert fitted.box is not None
+        u = (fitted.box[0] + fitted.box[2]) / 2
+        v = (fitted.box[1] + fitted.box[3]) / 2
+        if u0 - margin_u <= u <= u1 + margin_u and v0 - margin_v <= v <= v1 + margin_v:
+            kept.append((item, fitted))
+        else:
+            print("  plate box outside the rack in this frame, ignored", flush=True)
+    return kept
 
 
 def _sees(camera: Camera, jpeg: bytes, slot: Place, diameter: float) -> bool:
@@ -372,10 +424,15 @@ async def _place_rack(
         )
     )
     sightings: list[tuple[int, tuple[float, float]]] = []
+    caddy: list[tuple[float, float]] = []
+    mat: list[tuple[float, float]] = []
     used = []
     for (name, jpeg, camera), answer in zip(frames, answers, strict=True):
         size = Image.open(io.BytesIO(jpeg)).size
         before = len(sightings)
+
+        caddy += _on_table(camera, size, answer.caddy, real_rack.CADDY_RIM_Z)
+        mat += _on_table(camera, size, answer.mat, FRAME_Z)
         for loop in answer.loops:
             if not 1 <= loop.number <= real_rack.LOOPS or len(loop.feet) != 2:
                 continue
@@ -403,6 +460,18 @@ async def _place_rack(
         round(math.sin(math.radians(snapped))),
     )
     graph.places[:] = real_rack.places(origin, axis)  # type: ignore[arg-type]
+    seen = seen_layout(caddy, mat, axis)
+    for place in seen:
+        graph.places[:] = [
+            p
+            for p in graph.places
+            if p.group != place.group or p.name.startswith("rack.slot")
+        ] + [place]
+        print(
+            f"  {place.name}: seen at ({place.x:.3f}, {place.y:.3f}),"
+            f" {place.size_x * 1000:.0f} x {place.size_y * 1000:.0f} mm",
+            flush=True,
+        )
     print(
         f"  rack from {len(sightings)} loop sightings ({', '.join(used)}):"
         f" loop 1 at ({origin[0]:.3f}, {origin[1]:.3f}),"
@@ -411,6 +480,53 @@ async def _place_rack(
         f" loops off the line by {spread * 1000:.0f} mm",
         flush=True,
     )
+
+
+def _on_table(
+    camera: Camera, size: tuple[int, int], points: list[list[float]], height: float
+) -> list[tuple[float, float]]:
+    """Gemini's [y, x] points (0-1000) as table positions at the given height."""
+    return [
+        camera.table_point((p[1] / 1000 * size[0], p[0] / 1000 * size[1]), size, height)
+        for p in points
+        if len(p) == 2
+    ]
+
+
+def seen_layout(
+    caddy: list[tuple[float, float]],
+    mat: list[tuple[float, float]],
+    axis: tuple[int, int],
+) -> list[Place]:
+    """The caddy and the mat where the frames saw them, replacing the places the rack
+    model assumes: the caddy centred on its seen rim corners (its size from
+    real_rack.CADDY, long side across the rack), the mat as the box around all its
+    seen corners. Nothing for what no frame saw."""
+    found = []
+    if caddy:
+        cx, cy = np.mean(caddy, axis=0)
+        along, across = real_rack.CADDY
+        size = (along, across) if axis[0] else (across, along)
+        found.append(
+            Place("rack.caddy", "caddy", float(cx), float(cy), *size, 0.0, 0.12, 6)
+        )
+    if len(mat) >= 2:
+        (x0, y0), (x1, y1) = np.min(mat, axis=0), np.max(mat, axis=0)
+        if x1 - x0 > 0.05 and y1 - y0 > 0.05:
+            found.append(
+                Place(
+                    "mat",
+                    "tray",
+                    float(x0 + x1) / 2,
+                    float(y0 + y1) / 2,
+                    float(x1 - x0),
+                    float(y1 - y0),
+                    -0.01,
+                    0.08,
+                    99,
+                )
+            )
+    return found
 
 
 def fit_rack(
@@ -445,6 +561,17 @@ def _from_above(
         [(pixel[0] - width / 2) / focal, -(pixel[1] - height / 2) / focal, -1.0]
     )
     return math.degrees(math.acos(max(-1.0, min(1.0, -ray[2] / np.linalg.norm(ray)))))
+
+
+def _on_mat(graph: SceneGraph, item: Item) -> bool:
+    """Once the camera has seen the mat, only sightings on it count: the prompt asks
+    for the mat's items, and this catches what it still lets through."""
+    mats = [place for place in graph.places if place.name == "mat"]
+    return not mats or any(
+        abs(item.x - mat.x) <= mat.size_x / 2 + MAT_MARGIN
+        and abs(item.y - mat.y) <= mat.size_y / 2 + MAT_MARGIN
+        for mat in mats
+    )
 
 
 def _in_rack(graph: SceneGraph, item: Item) -> bool:

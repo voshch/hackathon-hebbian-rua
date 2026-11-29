@@ -413,36 +413,57 @@ class SceneGraph:
     # Updates
 
     def observe(self, seen: list[Item]) -> None:
-        """Merge one look: match each sighting to a known item of the same kind
-        and variant within MATCH_METERS, else add it. Unseen items stay, stale."""
+        """Merge one look. A sighting is a known item of the same kind and variant
+        within MATCH_METERS; failing that, one of that kind this look did not see,
+        anywhere (it was moved, for instance knocked or dropped by a failed pick),
+        so it keeps its id and failed attempts; else a new item. Items the arm
+        placed are never taken over this way, and a standing dish is never matched
+        with a lying one. Unseen items stay, as `missing`."""
         self.look += 1
         claimed: set[str] = set()
+        unmatched = []
         for sighting in seen:
-            known = [
-                item
-                for item in self.items.values()
-                if item.kind == sighting.kind
-                and item.variant == sighting.variant
-                and item.id not in claimed
-                and item.id != self.holding
-                and math.dist((item.x, item.y), (sighting.x, sighting.y))
-                <= MATCH_METERS
-            ]
-            if known:
-                match = min(
-                    known,
-                    key=lambda item: math.dist(
-                        (item.x, item.y), (sighting.x, sighting.y)
-                    ),
-                )
-                attempts = match.attempts
-                sighting.id = match.id
+            match = self._match(sighting, claimed, MATCH_METERS)
+            if match is None:
+                unmatched.append(sighting)
             else:
-                sighting.id = self._new_id(sighting.kind, sighting.variant)
-                attempts = 0
-            sighting.seen, sighting.attempts = self.look, attempts
-            self.items[sighting.id] = sighting
-            claimed.add(sighting.id)
+                self._take(sighting, match.id, match.attempts, claimed)
+        for sighting in unmatched:
+            match = self._match(sighting, claimed, math.inf, moved=True)
+            if match is None:
+                new = self._new_id(sighting.kind, sighting.variant)
+                self._take(sighting, new, 0, claimed)
+            else:
+                self._take(sighting, match.id, match.attempts, claimed)
+
+    def _match(
+        self, sighting: Item, claimed: set[str], within: float, moved: bool = False
+    ) -> Item | None:
+        known = [
+            item
+            for item in self.items.values()
+            if item.kind == sighting.kind
+            and item.variant == sighting.variant
+            and item.id not in claimed
+            and item.id != self.holding
+            and math.dist((item.x, item.y), (sighting.x, sighting.y)) <= within
+            and (
+                not moved
+                or (item.source != "placed" and item.upright == sighting.upright)
+            )
+        ]
+        return min(
+            known,
+            key=lambda item: math.dist((item.x, item.y), (sighting.x, sighting.y)),
+            default=None,
+        )
+
+    def _take(
+        self, sighting: Item, item_id: str, attempts: int, claimed: set[str]
+    ) -> None:
+        sighting.id, sighting.seen, sighting.attempts = item_id, self.look, attempts
+        self.items[item_id] = sighting
+        claimed.add(item_id)
 
     def _new_id(self, kind: str, variant: str) -> str:
         base = f"{kind}_{variant}" if variant else kind
@@ -466,8 +487,10 @@ class SceneGraph:
         self.holding = None
 
     def failed(self, item_id: str) -> None:
-        """A pick or place of the item failed; after MAX_ATTEMPTS it is skipped."""
+        """A pick or place of the item failed; after MAX_ATTEMPTS it is skipped.
+        Where it ended up is for the next look to say: until seen it is `missing`."""
         self.items[item_id].attempts += 1
+        self.items[item_id].source = "camera"
         if self.holding == item_id:
             self.holding = None
 

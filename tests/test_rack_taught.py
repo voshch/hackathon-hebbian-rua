@@ -6,7 +6,7 @@ from types import SimpleNamespace
 import pytest
 
 from hackathon import scenario
-from hackathon.agents.rack_ducanh.agent import HELD, RackDucanh, spoken, where_to
+from hackathon.agents.rack_ducanh.agent import RackDucanh, spoken, where_to
 from hackathon.lean import Standing, as_item, feet
 from hackathon.scene_graph import Item, SceneGraph, dish_rack_places
 from hackathon.watch import teed
@@ -44,16 +44,17 @@ def test_gemini_is_told_where_the_plate_goes_and_how_it_must_lean() -> None:
 
 
 @pytest.mark.parametrize(
-    ("opening", "held"),
-    [(0.0, False), (0.07, True), (0.3, True), (1.0, False), (None, False)],
+    ("detail", "held"),
+    [
+        ("holding at 0.09, the jaws stopped on an object", True),
+        ("Reached 0.000 rad", False),  # closed on nothing: after a release
+    ],
 )
-def test_held_means_closed_on_something(opening: float | None, held: bool) -> None:
+def test_held_means_the_jaws_stopped_on_something(detail: str, held: bool) -> None:
     agent = RackDucanh.__new__(RackDucanh)  # only _holding is used
-    state = SimpleNamespace(gripper_opening=opening)
-    arm = SimpleNamespace(state=lambda: asyncio.sleep(0, state))
-    agent.context = SimpleNamespace(station=SimpleNamespace(arm=lambda name: arm))
+    closed = SimpleNamespace(detail=detail)
+    agent._hand = SimpleNamespace(set_gripper=lambda *a, **k: asyncio.sleep(0, closed))
     assert asyncio.run(agent._holding()) is held
-    assert HELD[0] < HELD[1]
 
 
 def test_nested_teed_blocks_write_each_line_once(tmp_path: Path) -> None:
@@ -62,3 +63,12 @@ def test_nested_teed_blocks_write_each_line_once(tmp_path: Path) -> None:
         print("once")
         sys.stdout.flush()
     assert log.read_text() == "once\n"
+
+
+def test_placing_tells_gemini_the_item_is_held_and_how_the_caddy_is_reached() -> None:
+    graph = SceneGraph(dish_rack_places(scenario.load("dish_rack")))
+    graph.observe([Item("", "fork", 0.27, 0.10, 0.008, yaw=88.0)])
+    text = where_to(graph, graph.items["fork"], graph.place("rack.caddy"), held=True)
+    assert "already held in the gripper" in text
+    assert "0.270, 0.100" not in text  # not sent back to where it was picked
+    assert "out of reach" in text and "lower to z=110 mm" in text

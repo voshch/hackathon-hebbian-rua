@@ -231,6 +231,11 @@ together:
    their two legs meet the table.
 2. Every loop's centre, from any frame, goes into one straight-line fit.
 3. The fit gives where loop 1 stands, the direction the slots run, and the pitch.
+4. The same question asks for the corners of the caddy's top opening and of the
+   grey mat that each frame shows. The caddy goes where its corners were seen,
+   at `CADDY_RIM_Z` (0.10 m, measure it) above the table, rather than where the rack
+   model assumes. The mat becomes the box around its seen corners, and from then
+   on only sightings on the mat count.
 
 A frame that shows only part of the rack still counts. In the real-arm screencast of
 2026-11-29, one frame showed loops 4–6 and another loops 2–4, and no single frame

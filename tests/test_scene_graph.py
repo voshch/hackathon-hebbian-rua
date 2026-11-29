@@ -106,11 +106,11 @@ def test_looks_keep_identities_and_remember_unseen_items(tmp_path: Path) -> None
     graph.observe(
         [
             Item("", "cup", 0.31, 0.11, 0.008, variant="handle"),
-            Item("", "fork", 0.32, 0.25, 0.008),
+            Item("", "spoon", 0.32, 0.25, 0.008),
         ]
     )
-    assert set(graph.items) == {"cup_handle", "fork", "fork_2"}
-    assert graph.items["fork"].seen == 1 and graph.items["fork_2"].seen == 2
+    assert set(graph.items) == {"cup_handle", "fork", "spoon"}
+    assert graph.items["fork"].seen == 1 and graph.items["spoon"].seen == 2
     saved = tmp_path / "graph.json"
     saved.write_text(graph.to_json())
     again = SceneGraph.from_json(saved.read_text())
@@ -285,3 +285,28 @@ def test_plates_leaning_into_each_other_clash_and_a_slot_between_them_is_blocked
         "rack.slot_2",
         "dishes lean into it from both sides",
     ) in graph.relations()
+
+
+def test_a_dropped_item_seen_elsewhere_keeps_its_id_and_attempts() -> None:
+    graph = SceneGraph(dish_rack_places(scenario.load("dish_rack")))
+    graph.observe(
+        [Item("", "fork", 0.27, 0.10, 0.008), Item("", "fork", 0.20, 0.25, 0.008)]
+    )
+    graph.picked("fork")
+    graph.failed("fork")  # dropped on the way, 13 cm from where it was
+    graph.observe(
+        [Item("", "fork", 0.32, -0.02, 0.008), Item("", "fork", 0.20, 0.25, 0.008)]
+    )
+    assert set(graph.items) == {"fork", "fork_2"}
+    assert (graph.items["fork"].x, graph.items["fork"].attempts) == (0.32, 1)
+    assert graph.items["fork_2"].attempts == 0
+
+
+def test_a_failed_item_not_seen_again_is_not_retried_at_its_old_spot() -> None:
+    graph = SceneGraph(dish_rack_places(scenario.load("dish_rack")))
+    graph.observe([Item("", "fork", 0.27, 0.10, 0.008)])
+    graph.picked("fork")
+    graph.failed("fork")
+    graph.observe([])
+    assert graph.next_move() is None
+    assert graph.items["fork"].blocked == "not seen since look 1"

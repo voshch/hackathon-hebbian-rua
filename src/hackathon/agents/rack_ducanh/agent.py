@@ -10,13 +10,14 @@ fork", then "put the fork in the utensil caddy and release it", with the graph's
 positions and needed lean given to Gemini as context. A pick or place that worked
 and was not yet known is kept in the knowledge base (`/keep`), so the next one runs
 from it; one that failed is dropped (`/drop`) and counts as a failed attempt in the
-graph. The gripper's opening says whether something is held: closed on an object,
-not fully closed and not open.
+graph. Whether something is held: close the gripper fully and see whether RUA
+reports the jaws stopped on it.
 
     hk solve rack_ducanh            rack until nothing is left (16 steps at most)
     hk solve rack_ducanh watch      keep looking every 10 s for new things to rack
     hk solve rack_ducanh look       one look, its facts, and the simulator's truth
     hk solve rack_ducanh scripted   the scripted motions instead of teach (simulator)
+    hk solve rack_ducanh steps=2    stop after two steps (default 16)
 
 Every step is written to the run record: the frames, the decision, the outcome, the
 graph, and, on the simulator, the ground-truth judge (never used to decide).
@@ -58,8 +59,7 @@ from hackathon.watch import teed
 
 MAX_STEPS = 16
 SCAN_INTERVAL_SECONDS = 10.0  # watch mode: time between looks when nothing is left
-# Gripper opening (0 closed, 1 open) that means something is held: closed on it.
-HELD = (0.02, 0.6)
+CLOSE_SPEED = 0.4  # rad/s for the closing that checks whether something is held
 # One wording per kind of destination: a kept place is filed under its words, so a
 # fixed wording lets the next item of that kind reuse it. Where exactly goes to
 # Gemini as context instead.
@@ -112,7 +112,11 @@ class RackDucanh(Teach):
             await self._look_only(graph, log)
             return
         watching = "watch" in context.args
-        last = self._steps + MAX_STEPS
+        limit = next(
+            (int(arg[6:]) for arg in context.args if arg.startswith("steps=")),
+            MAX_STEPS,
+        )
+        last = self._steps + limit
         while watching or self._steps < last:
             self._steps += 1
             step = self._steps
@@ -171,7 +175,7 @@ class RackDucanh(Teach):
                 "seconds": time.monotonic() - started,
             }
             _append(log, entry)
-        print(f"stopped after {MAX_STEPS} steps", flush=True)
+        print(f"stopped after {limit} steps", flush=True)
 
     async def _act_taught(self, graph: SceneGraph, item: Item, place: Place) -> str:
         """Pick and place through teach, as the racker branch does; keep what worked
@@ -189,7 +193,7 @@ class RackDucanh(Teach):
         await Teach.solve(self, "/drop" if known_pick else f"/keep {pick}")
 
         put = PUT[place.group].format(name=name)
-        await self._fresh_turn(where_to(graph, item, place))
+        await self._fresh_turn(where_to(graph, item, place, held=True))
         known_put = self._knows(name, put)
         print(f"  teach: {put!r}{' (known)' if known_put else ''}", flush=True)
         await Teach.solve(self, put)
@@ -218,9 +222,12 @@ class RackDucanh(Teach):
         return kb.key(kb.task_key(task, entry.name).replace("_", " ")) in entry.tasks
 
     async def _holding(self) -> bool:
-        """Something is held: the gripper closed on it, neither shut nor open."""
-        opening = (await self.context.station.arm(ARM).state()).gripper_opening
-        return opening is not None and HELD[0] < opening < HELD[1]
+        """Something is held: closing the gripper fully, RUA reports the jaws stopped
+        on it. The opening alone cannot tell held from half open: a release leaves
+        the gripper at 0.4 with nothing in it (racker's check, and a first version of
+        this one, read that as holding)."""
+        closed = await self._hand.set_gripper(0.0, max_joint_speed=CLOSE_SPEED)
+        return "holding" in str(getattr(closed, "detail", ""))
 
     def _reach_anything(self, item: Item, place: Place) -> str:
         """Why the arm cannot reach the item or its destination, "" when it can."""
@@ -388,13 +395,20 @@ def spoken(item: Item) -> str:
     return item.kind
 
 
-def where_to(graph: SceneGraph, item: Item, place: Place) -> str:
+def where_to(graph: SceneGraph, item: Item, place: Place, held: bool = False) -> str:
     """The scene graph's facts for one move, as context for Gemini: where the item
-    is, where it goes, and for a plate slot the lean the plate must take."""
+    is (or that it is already held), where it goes, for a plate slot the lean the
+    plate must take, and for the caddy a release that reaches it."""
+    where = (
+        f"- the {spoken(item)} is already held in the gripper: do not go back to the"
+        " tray or pick it up again, carry it"
+        if held
+        else f"- the {spoken(item)} to move is at ({item.x:.3f}, {item.y:.3f}),"
+        f" heading {item.yaw:.0f} deg"
+    )
     lines = [
         "Scene graph (positions in metres, robot base frame):",
-        f"- the {spoken(item)} to move is at ({item.x:.3f}, {item.y:.3f}),"
-        f" heading {item.yaw:.0f} deg",
+        where,
         f"- it goes to {place.name} centred at ({place.x:.3f}, {place.y:.3f},"
         f" {place.surface + 0.01:.3f}), {place.size_x * 1000:.0f} x"
         f" {place.size_y * 1000:.0f} mm",
@@ -405,6 +419,16 @@ def where_to(graph: SceneGraph, item: Item, place: Place) -> str:
         lines.append(
             f"- a plate in {place.name} must lean toward {side}: a plate beside it"
             " already leans into it"
+        )
+    if held and place.group == "caddy":
+        x, y = place.x + cutlery.CADDY_AIM[0], place.y + cutlery.CADDY_AIM[1]
+        lines.append(
+            "- pointing straight down above the caddy is out of reach. A release that"
+            " works: lift to z=130 mm where you are, tilt the jaws"
+            f" {cutlery.CADDY_PITCH:.0f} deg forward there, carry it above"
+            f" ({x * 1000:.0f}, {y * 1000:.0f}) mm at z=130 mm, lower to z="
+            f"{cutlery.RELEASE_Z * 1000:.0f} mm, open the gripper to"
+            f" {cutlery.OPEN}, then rise to z=130 mm"
         )
     others = [
         f"{fact[1]} {fact[2]}"

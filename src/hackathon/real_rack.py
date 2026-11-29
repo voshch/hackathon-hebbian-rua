@@ -40,6 +40,7 @@ DEPTH = 0.075  # loop span across the rack
 WIRE = 0.005
 PLATE = (0.128, 0.015)  # diameter, thickness of the wooden plates
 CADDY = (0.035, 0.105)  # along, across the rack
+CADDY_RIM_Z = 0.10  # height of the caddy's top opening above the table
 MAX_LEAN = 85.0
 
 

@@ -81,9 +81,15 @@ flowchart LR
 
 - A sighting of the same kind and variant within 5 cm of a known item counts as that
   item. It keeps the item's id and failed attempts.
+- A sighting of a kind that matches nothing nearby takes over an item of that kind
+  the look did not see, wherever it is: the item was moved, for instance dropped by
+  a failed pick. It keeps its id and failed attempts, so a dropped fork is not
+  retried without limit. Items the arm placed are never taken over this way, and a
+  standing plate is never matched with a lying one.
 - Anything else becomes a new item. Items not seen in a look stay in the graph as
   `missing` ("not seen since look N"). `next_move` skips them, so the arm is not
-  sent to an empty spot. A later sighting near the same place brings them back.
+  sent to an empty spot. A failed pick or place makes its item `missing` until a
+  look finds it again.
 - Sightings on a slot, basket or caddy are dropped. From these views the camera
   cannot tell what height they sit at, so the graph's memory decides what is in the
   rack.
@@ -110,8 +116,14 @@ flowchart LR
   - At the model's default thinking, one observe took 110 s; at low thinking, 10–12 s.
   - Stopping an observe (Ctrl-C) cancels its Gemini calls and its move home.
 - **Duplicates:** two frames can see the same item, and can name the same plate
-  differently. Sightings within 3 cm of each other are one item, and the one nearest
-  its frame's centre is kept.
+  differently. Sightings within 3 cm of each other are one item, and the one seen
+  most from above is kept.
+- **Only the mat's items:** the prompt asks only for what lies on the grey mat or
+  tray, and leaves out the bare table around it (cans, bottles, boxes, cables), the
+  rack, the caddy and what is in them. Once the mat has been seen, a sighting off it
+  is dropped as well.
+- **Plates only in the rack:** a frame is asked about standing plates only when a
+  slot is in view. A plate's box must lie where the rack shows in that frame.
 
 ### Plate lean
 
@@ -159,19 +171,27 @@ acts and learns. Each step:
 1. **Look:** observe updates the graph.
 2. **Choose:** `next_move` picks the item and its destination: which slot, and the
    lean a plate needs there.
-3. **Pick:** teach gets the graph's facts as context, then "pick up the <item>". The
-   pick counts if the gripper is closed on something: not shut, not open (racker's
-   check counted an open gripper as holding).
+3. **Pick:** teach gets the graph's facts as context (where the item is), then
+   "pick up the <item>". The
+   pick counts only if, when the gripper closes fully, RUA reports the jaws stopped
+   on something. The opening alone cannot tell: in a live sim run Gemini said it
+   had picked the fork with the gripper at 0.09 while the fork stayed on the tray,
+   and a release leaves the gripper at 0.4 with nothing in it.
 4. **Place:** "put the <item> in the utensil caddy and release it", "stand the
    <item> upright in the dish rack and release it", or "set the <item> in the rack
    basket and release it". One fixed wording per destination type, so a kept place
-   is reused for the next item of that kind.
+   is reused for the next item of that kind. The context says the item is already
+   held (in the first live run Gemini went back to pick it up again), and for the
+   caddy it gives a release that reaches it: lift to 130 mm, tilt the jaws 15°
+   forward, carry above the caddy, lower to 110 mm, open. Straight down above the
+   caddy is out of reach.
 5. **Learn:** a pick or place that worked and was new is kept (`/keep`); one that
    failed is dropped (`/drop`) and counts as a failed attempt in the graph.
 
 ```bash
 hk solve rack_ducanh          # rack until nothing is left
 hk solve rack_ducanh watch    # keep looking every 10 s, like racker's idle state
+hk solve rack_ducanh steps=1  # one step, then stop
 ```
 
 ## How it fits into `hk solve`
