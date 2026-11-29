@@ -686,7 +686,7 @@ async def _contact(station: StationClient, arm: LeasedArm) -> CommandResult | No
     x, y, start = tool.position
     orientation = _turned(tool, list(tool.position))
     step, slack = table["step_mm"] / 1000, table["slack_mm"] / 1000
-    travelled, result, why = 0.0, None, None
+    travelled, result, why, relaxed = 0.0, None, None, False
     while travelled + step <= table["travel_mm"] / 1000 + 1e-9:
         commanded = start - travelled - step
         result = await arm.move_to_pose(
@@ -702,12 +702,29 @@ async def _contact(station: StationClient, arm: LeasedArm) -> CommandResult | No
         now = (await station.arm(ARM).state()).tool
         short = now is not None and now.position[2] - commanded > slack
         if result.completed and result.was_limited and short:
+            if now is not None and not relaxed:
+                relaxed = True
+                found = await _reaching(
+                    reach.Reacher(station, None, "contact"),
+                    now,
+                    [[x, y, commanded]],
+                    [0.0],
+                )
+                if found is not None:
+                    _, orientation, pitch, turn = found
+                    print(
+                        f"  tilted the jaws {pitch:+.0f} deg, yaw {turn:+.0f} deg to keep "
+                        "going down",
+                        flush=True,
+                    )
+                    continue
             why = "limit"
             break
         if not result.completed or short:
             why = str(result.outcome)
             break
         travelled += step
+        relaxed = False
     end = (await station.arm(ARM).state()).tool
     z = end.position[2] if end is not None else start - travelled
     down = (start - z) * 1000
