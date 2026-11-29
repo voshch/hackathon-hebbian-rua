@@ -1,6 +1,6 @@
 approach_mm = 50
-align_tries = 4
-grab_tries = 3
+align_tries = 2
+grab_tries = 1
 steps = [
   "open gripper to {opening}%",
   "down until contact",
@@ -10,6 +10,6 @@ steps = [
   "up 10cm",
   "tilt up",
 ]
-sweep_step_deg = 15
+sweep_step_deg = 30
 sweep_range_deg = 180
-sweep_refine = true
+sweep_refine = false
