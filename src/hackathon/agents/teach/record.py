@@ -1,12 +1,14 @@
 """Keyframes of a demonstration, whatever moves the arm: the tool pose and gripper each time the arm comes to rest."""
 
 import asyncio
+import itertools
 import math
 from dataclasses import dataclass
 from typing import Any
 
 from hebbian_rua import StationClient
 
+from hackathon import kb
 from hackathon.rehearse import ARM
 
 PERIOD_SECONDS = 0.1
@@ -142,50 +144,33 @@ def _opens(previous: Key, key: Key) -> bool:
     return key.opening > previous.opening + GRIPPER_CHANGED
 
 
-def calls(keys: list[Key]) -> list[dict[str, Any]]:
-    """One action_sequence per keyframe: move there, then set the gripper. A close commands 0 so the jaws squeeze."""
-    out = []
-    for index, key in enumerate(keys):
-        previous = keys[index - 1] if index else None
-        steps: list[dict[str, Any]] = []
-        if previous is None or key.moved(previous):
-            steps.append({"goal": key.goal()})
-        if previous is None or _opens(previous, key):
-            steps.append({"gripper_opening": round(min(max(key.opening, 0.0), 1.0), 2)})
-        elif _closes(previous, key):
-            steps.append({"gripper_opening": 0.0})
-        if steps:
-            out.append({"steps": steps})
-    return out
-
-
-def pick(keys: list[Key]) -> tuple[list[Key], Key]:
-    """Keyframes from the last one well above the grasp, and the keyframe where the jaws closed."""
-    close = next(
-        (i for i in range(1, len(keys)) if _closes(keys[i - 1], keys[i])), None
+def relative(keys: list[Key]) -> list[kb.RelativePose]:
+    """Rest points from the last one well above the grasp, relative to where the jaws first closed (else opened, else the last one)."""
+    if not keys:
+        return []
+    pairs = list(itertools.pairwise(keys))
+    point = next(
+        (index + 1 for index, (a, b) in enumerate(pairs) if _closes(a, b)),
+        next(
+            (index + 1 for index, (a, b) in enumerate(pairs) if _opens(a, b)),
+            len(keys) - 1,
+        ),
     )
-    if close is None:
-        raise RuntimeError(
-            "the jaws never closed since the mark, nothing to keep as a pick"
-        )
-    grasp = keys[close]
+    grasp = keys[point]
     above = [
         i
-        for i in range(close)
+        for i in range(point)
         if keys[i].position_mm[2] >= grasp.position_mm[2] + PREGRASP_MM
     ]
-    opened = [i for i in range(1, close) if _opens(keys[i - 1], keys[i])]
-    start = above[-1] if above else (opened[-1] if opened else 0)
-    return keys[start:], grasp
-
-
-def place(keys: list[Key]) -> tuple[list[Key], Key]:
-    """All keyframes, and the keyframe where the jaws opened."""
-    release = next(
-        (i for i in range(1, len(keys)) if _opens(keys[i - 1], keys[i])), None
-    )
-    if release is None:
-        raise RuntimeError(
-            "the jaws never opened since the mark, nothing to keep as a place"
+    start = above[-1] if above else 0
+    return [
+        kb.RelativePose(
+            above_grasp_mm=round(key.position_mm[2] - grasp.position_mm[2], 1),
+            beside_grasp_mm=round(
+                math.dist(key.position_mm[:2], grasp.position_mm[:2]), 1
+            ),
+            above_table_mm=round(key.position_mm[2], 1),
+            gripper=round(key.opening, 2),
         )
-    return keys, keys[release]
+        for key in keys[start:]
+    ]

@@ -1,10 +1,8 @@
-"""The wrist camera and the tool pose that anchors a thing."""
+"""The wrist camera."""
 
 from datetime import datetime
 
-from hackathon import kb
 from hackathon.agent import Context
-from hackathon.rehearse import ARM
 
 
 class Wrist:
@@ -28,11 +26,3 @@ class Wrist:
             stamp = datetime.now().strftime("%H%M%S")
             (self._context.record / f"{stamp}-{save}.jpg").write_bytes(jpeg)
         return jpeg
-
-    async def here(self, heading: float = 0.0) -> kb.Anchor:
-        """The tool's xy now, with the heading the teacher gives."""
-        state = await self._context.station.arm(ARM).state()
-        if state.tool is None:
-            raise RuntimeError("the station reports no tool pose")
-        x, y = state.tool.position[0], state.tool.position[1]
-        return kb.Anchor(x=x, y=y, heading_degrees=heading)
