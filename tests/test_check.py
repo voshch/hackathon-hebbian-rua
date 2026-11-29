@@ -90,7 +90,7 @@ def test_flat_plate_over_the_slot_does_not_count() -> None:
 def test_utensil_inside_the_caddy_counts() -> None:
     loaded = scenario.load("dish_rack")
     bodies = _bodies()
-    bodies["spoon"] = {"pos": [0.230, -0.348, 0.050], "xmat": list(FLAT)}
+    bodies["spoon"] = {"pos": [0.280, -0.050, 0.050], "xmat": list(FLAT)}
     spoon = next(item for item in dish(loaded, bodies) if item.name == "spoon")
     assert spoon.ok
     fork = next(item for item in dish(loaded, bodies) if item.name == "fork")
