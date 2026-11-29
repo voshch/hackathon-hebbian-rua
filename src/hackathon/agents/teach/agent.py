@@ -106,6 +106,10 @@ class Teach(Simple):
             except RuntimeError as error:
                 print(f"/{word}: {error}", flush=True)
             return
+        placing = kb.find_place(task)
+        if placing is not None:
+            await self._place(task, *placing)
+            return
         picking = kb.find_pick(task)
         if picking is not None:
             await self._pick(task, *picking)
@@ -146,6 +150,11 @@ class Teach(Simple):
 
     async def _instruct(self, line: str) -> bool:
         return await self._gemini(line, [], low=True)
+
+    async def _place(self, task: str, entry: kb.ObjectEntry, contact: str) -> None:
+        importlib.reload(locate)
+        importlib.reload(runner)
+        await runner.place(self, task, entry, contact)
 
     async def _pick(self, task: str, entry: kb.ObjectEntry, contact: str) -> None:
         importlib.reload(locate)

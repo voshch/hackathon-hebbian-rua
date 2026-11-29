@@ -1,0 +1,16 @@
+{
+  "name": "purple_rimmed_cup",
+  "look": {
+    "description": "A cup with a purple rim standing upright on the table, its opening facing up."
+  },
+  "contacts": [
+    {
+      "id": "opening",
+      "part": "the center of the cup's opening",
+      "across": "the cup's rim",
+      "opening": 1.0,
+      "kept": 0
+    }
+  ],
+  "default_contact": "opening"
+}

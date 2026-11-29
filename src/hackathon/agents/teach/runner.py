@@ -22,9 +22,11 @@ from hackathon import kb, locate, skills
 from hackathon.rehearse import ARM
 
 HELD_OPENING = 0.03
+HELD_MAX = 0.5
 LIVE = {"contact"}
 GRIP = Path(__file__).with_name("grip.toml")
 PICK = Path(__file__).with_name("pick.toml")
+PLACE = Path(__file__).with_name("place.toml")
 GRIPPER_JOINT = 5
 JOG_LIMIT_MM = 15
 CHECK = re.compile(
@@ -301,3 +303,47 @@ async def pick(agent: Any, task: str, entry: kb.ObjectEntry, contact: str) -> No
         f"{grip.kept}x",
         flush=True,
     )
+
+
+async def place(agent: Any, task: str, entry: kb.ObjectEntry, contact: str) -> None:
+    """The general place: only what the jaws hold, located over the slot's opening, then the place steps."""
+    name = entry.name.replace("_", " ")
+    station, lease = agent.context.station, agent.context.lease
+    opening = (await station.arm(ARM).state()).gripper_opening or 0.0
+    if not HELD_OPENING < opening < HELD_MAX:
+        print(
+            f"nothing held (gripper at {opening:.2f}), pick something up first",
+            flush=True,
+        )
+        return
+    slot = kb.contact_for(entry, contact or "opening")
+    if slot is None:
+        known = ", ".join(item.id for item in entry.contacts)
+        print(f"no contact point '{contact}' on the {name}, known: {known}", flush=True)
+        return
+    config = tomllib.loads(PLACE.read_text())
+    lines = config["steps"]
+    print(
+        f"placing into the {name} at {slot.id} ({slot.part}): locate, then "
+        f"{'; '.join(lines)}",
+        flush=True,
+    )
+    reason = await locate.locate(
+        entry,
+        slot,
+        station,
+        lease,
+        agent._instruct,
+        agent.context.gemini,
+        float(config["approach_mm"]),
+        config["align_tries"],
+    )
+    if reason:
+        print(f"{reason}, stopping with the object still held", flush=True)
+        return
+    for line in lines:
+        skill = skills.match(line)
+        if skill is None or not await skills.run(skill, station, lease):
+            print(f"'{line}' did not complete, stopping", flush=True)
+            return
+    print(f"placed in the {name}", flush=True)

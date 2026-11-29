@@ -1,0 +1,7 @@
+approach_mm = 100
+align_tries = 2
+steps = [
+  "down until contact",
+  "open gripper fully",
+  "up 10cm",
+]

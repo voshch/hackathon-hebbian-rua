@@ -374,6 +374,30 @@ def find_pick(text: str) -> tuple[ObjectEntry, str] | None:
     return None
 
 
+PLACE = re.compile(r"^\s*(?:place|put|drop)\s+(.+?)\s+(?:in|into|inside)\s+(.+)$", re.I)
+
+
+def find_place(text: str) -> tuple[ObjectEntry, str] | None:
+    """The slot with an opening and the contact point a place line asks for: "place the fork in the purple-rimmed cup" -> (purple_rimmed_cup, "")."""
+    match = PLACE.match(text)
+    if match is None:
+        return None
+    slot, _, contact = match[2].partition(" at ")
+    openings = [
+        entry
+        for name in objects()
+        if (entry := load_object(name)) is not None
+        and any(item.id == "opening" for item in entry.contacts)
+    ]
+    named = [entry for entry in mentioned(slot) if entry in openings]
+    if not named:
+        noun = key(slot).split("_")[-1]
+        named = [entry for entry in openings if entry.name.split("_")[-1] == noun]
+    if not named:
+        return None
+    return max(named, key=lambda entry: len(entry.name)), contact.strip()
+
+
 def contact_for(entry: ObjectEntry, contact: str = "") -> GripPoint | None:
     """The contact point a name asks for, by id or by the words of its part; the object's default without one."""
     if not contact:
