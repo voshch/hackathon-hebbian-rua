@@ -10,25 +10,36 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from functools import cache
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from hebbian_rua.client.contract.station_api import (
+    ActionSequenceGripper,
+    ActionSequenceJointsMovement,
     ActionSequenceMove,
     ActionSequencePoseMovement,
+    ActionSequenceRequest,
+    ActionSequenceStep,
     ApproachDirection,
     GraspOrientation,
     PoseDescription,
     PoseProjection,
+    ProgramCompiled,
+    ProgramRejected,
     ProjectedPoseOutcome,
+    QuaternionOrientation,
 )
 from hebbian_rua.client.station_client import Lease, LeasedArm, StationClient
 from hebbian_rua.client.station_types import CommandResult
 
 from hackathon import reach
+
+if TYPE_CHECKING:
+    import numpy
 from hackathon.rehearse import ARM
 
 KNOWLEDGE = Path(__file__).with_name("skills.toml")
 JOINTS = ("pan", "lift", "elbow", "wrist", "roll")
-RELATIVE = {"jog", "joint", "gripper", "gripper_step", "upright", "level"}
+RELATIVE = {"jog", "joint", "gripper", "gripper_step", "upright", "level", "contact"}
 
 
 @cache
@@ -653,17 +664,100 @@ def _center_mm(opening: float) -> float:
     return table[low] + (place - low) * (table[low + 1] - table[low])
 
 
-async def _centered(
-    arm: LeasedArm, station: StationClient, opening: float
-) -> CommandResult:
-    """Set the gripper while shifting the tool so the jaw midpoint stays put."""
-    state = await station.arm(ARM).state()
-    tool, now = state.tool, state.gripper_opening
-    if tool is None or now is None:
-        return await _grip(arm, station, opening)
+async def _free(station: StationClient) -> None:
+    """Clear a trip where the arm stands, without rehoming it."""
+    arm = station.arm(ARM)
+    state = await arm.state()
+    cleared = await arm.clear_fault()
+    if state.recovery_issue is not None:
+        await arm.approve_recovery()
+    enabled = await arm.enable()
+    print(
+        f"  cleared the trip: {cleared.outcome}, enable {enabled.outcome}", flush=True
+    )
+
+
+async def _contact(station: StationClient, arm: LeasedArm) -> CommandResult | None:
+    """Lower straight down in small slow steps until a step stops short, then stop there."""
+    table = knowledge()["contact"]
+    tool = (await station.arm(ARM).state()).tool
+    if tool is None:
+        raise RuntimeError("the arm has no tool pose, is it enabled?")
+    x, y, start = tool.position
+    orientation = _turned(tool, list(tool.position))
+    step, slack = table["step_mm"] / 1000, table["slack_mm"] / 1000
+    travelled, result, why, relaxed = 0.0, None, None, False
+    while travelled + step <= table["travel_mm"] / 1000 + 1e-9:
+        commanded = start - travelled - step
+        result = await arm.move_to_pose(
+            [x, y, commanded], orientation, max_joint_speed=table["speed"]
+        )
+        if result.outcome == "rejected":
+            why = "rejected"
+            break
+        if result.outcome == "tripped":
+            why = "tripped"
+            await _free(station)
+            break
+        now = (await station.arm(ARM).state()).tool
+        short = now is not None and now.position[2] - commanded > slack
+        if result.completed and result.was_limited and short:
+            if now is not None and not relaxed:
+                relaxed = True
+                found = await _reaching(
+                    reach.Reacher(station, None, "contact"),
+                    now,
+                    [[x, y, commanded]],
+                    [0.0],
+                )
+                if found is not None:
+                    _, orientation, pitch, turn = found
+                    print(
+                        f"  tilted the jaws {pitch:+.0f} deg, yaw {turn:+.0f} deg to keep "
+                        "going down",
+                        flush=True,
+                    )
+                    continue
+            why = "limit"
+            break
+        if not result.completed or short:
+            why = str(result.outcome)
+            break
+        travelled += step
+        relaxed = False
+    end = (await station.arm(ARM).state()).tool
+    z = end.position[2] if end is not None else start - travelled
+    down = (start - z) * 1000
+    if why == "rejected" and down < 1:
+        print(
+            f"  cannot go straight down from here: {result.detail}",
+            flush=True,
+        )
+    elif why is None:
+        print(
+            f"  no contact after {down:.0f} mm down, at z={z * 1000:.0f} mm", flush=True
+        )
+    elif why == "limit":
+        print(
+            f"  no contact: the arm cannot go lower holding this orientation, stopped "
+            f"at z={z * 1000:.0f} mm after {down:.0f} mm down",
+            flush=True,
+        )
+    else:
+        print(
+            f"  contact at z={z * 1000:.0f} mm after {down:.0f} mm down ({why})",
+            flush=True,
+        )
+    return result
+
+
+async def _center_plan(
+    station: StationClient, tool: PoseDescription, now: float, opening: float
+) -> tuple[list[float], GraspOrientation, str] | None:
+    """Tool pose that keeps the jaw midpoint put for a new opening, with its note, or None."""
     shift = (_center_mm(now) - _center_mm(opening)) / 1000
     if abs(shift) < 0.001:
-        return await _grip(arm, station, opening)
+        return None
     axis = _rotate(tool.quaternion, (1.0, 0.0, 0.0))
     parts = [1 - step / 8 for step in range(8)]
     targets = [
@@ -676,9 +770,32 @@ async def _centered(
     )
     if found is None:
         print("  cannot shift to keep the opening centered here, moving the jaw only")
-        return await _grip(arm, station, opening)
+        return None
     index, orientation, pitch, _ = found
-    part, target = parts[index], targets[index]
+    part = parts[index]
+    off = (1 - part) * abs(shift) * 1000
+    tail = f", {off:.0f} mm off center, as far as it reaches" if part < 1 else ""
+    if pitch:
+        tail += f", tilted the jaws {pitch:+.0f} deg"
+    note = (
+        f"shifted {part * shift * 1000:+.0f} mm along the jaws to keep the opening "
+        f"centered{tail}"
+    )
+    return targets[index], orientation, note
+
+
+async def _centered(
+    arm: LeasedArm, station: StationClient, opening: float
+) -> CommandResult:
+    """Set the gripper while shifting the tool so the jaw midpoint stays put."""
+    state = await station.arm(ARM).state()
+    tool, now = state.tool, state.gripper_opening
+    if tool is None or now is None:
+        return await _grip(arm, station, opening)
+    plan = await _center_plan(station, tool, now, opening)
+    if plan is None:
+        return await _grip(arm, station, opening)
+    target, orientation, note = plan
     await arm.run_action_sequence(
         [
             ActionSequenceMove(
@@ -689,16 +806,225 @@ async def _centered(
             )
         ]
     )
-    off = (1 - part) * abs(shift) * 1000
-    tail = f", {off:.0f} mm off center, as far as it reaches" if part < 1 else ""
-    if pitch:
-        tail += f", tilted the jaws {pitch:+.0f} deg"
-    print(
-        f"  shifted {part * shift * 1000:+.0f} mm along the jaws to keep the opening "
-        f"centered{tail}",
-        flush=True,
-    )
+    print(f"  {note}", flush=True)
     return await _grip(arm, station, opening)
+
+
+class _Kinematics:
+    """Tool pose for joint angles from the SO-101 model, calibrated to the station's tool frame."""
+
+    def __init__(
+        self, joints: list[float], position: list[float], quaternion: list[float]
+    ) -> None:
+        import mujoco
+        import numpy
+
+        from hackathon.sim.assets import so101_directory
+        from hackathon.sim.scene import ARM_JOINTS, TOOL_OFFSET
+
+        self._mujoco, self._numpy = mujoco, numpy
+        self._model = mujoco.MjModel.from_xml_path(str(so101_directory() / "so101.xml"))
+        self._data = mujoco.MjData(self._model)
+        self._addresses = [self._model.joint(name).qposadr[0] for name in ARM_JOINTS]
+        self._body = self._model.body("gripper").id
+        self._offset = numpy.array(TOOL_OFFSET)
+        body, site = self._frame(joints)
+        self._turn = body.T @ self._matrix(quaternion)
+        self._shift = numpy.array(position) - site
+
+    def _matrix(self, quaternion: list[float]) -> "numpy.ndarray":
+        x, y, z, w = quaternion
+        matrix = self._numpy.zeros(9)
+        self._mujoco.mju_quat2Mat(matrix, self._numpy.array([w, x, y, z]))
+        return matrix.reshape(3, 3)
+
+    def _frame(self, joints: list[float]) -> "tuple[numpy.ndarray, numpy.ndarray]":
+        self._data.qpos[:] = 0
+        for address, angle in zip(self._addresses, joints, strict=True):
+            self._data.qpos[address] = angle
+        self._mujoco.mj_kinematics(self._model, self._data)
+        body = self._data.xmat[self._body].reshape(3, 3).copy()
+        return body, self._data.xpos[self._body] + body @ self._offset
+
+    def pose(self, joints: list[float]) -> tuple[list[float], list[float]]:
+        body, site = self._frame(joints)
+        quaternion = self._numpy.zeros(4)
+        self._mujoco.mju_mat2Quat(quaternion, (body @ self._turn).flatten())
+        w, x, y, z = quaternion
+        return list(site + self._shift), [x, y, z, w]
+
+
+@dataclass
+class _Planned:
+    """Where the arm will be after the steps planned so far."""
+
+    tool: PoseDescription
+    joints: list[float]
+    opening: float
+
+
+async def _settle(
+    station: StationClient,
+    kinematics: _Kinematics,
+    joints: list[float] | None,
+    position: list[float] | None = None,
+    orientation: GraspOrientation | QuaternionOrientation | None = None,
+) -> tuple[PoseDescription, list[float]]:
+    """Predicted tool pose and joints after moving to joints, or to a pose."""
+    if joints is not None:
+        position, quaternion = kinematics.pose(joints)
+        orientation = QuaternionOrientation(quaternion=quaternion)
+    projection = await station.arm(ARM).preview_pose(position, orientation)
+    if not reach._within(projection):
+        reason = (
+            projection.outcome.reason
+            if isinstance(projection, PoseProjection)
+            else projection
+        )
+        raise ValueError(f"a planned step is not reachable: {reason}")
+    pose = projection.outcome.pose
+    tool = PoseDescription.model_construct(
+        position=list(pose.position),
+        quaternion=list(pose.quaternion),
+        orientation=pose.orientation,
+    )
+    return tool, list(joints if joints is not None else pose.joints)
+
+
+async def sequence(
+    lines: list[str], station: StationClient, key: str = "real"
+) -> ActionSequenceRequest:
+    """One RUA action sequence for skill lines, each step planned from where the last one ends."""
+    state = await station.arm(ARM).state()
+    if state.tool is None:
+        raise ValueError("the arm has no tool pose, is it enabled?")
+    joints = list(state.commanded_joints or state.measured_joints)
+    kinematics = _Kinematics(
+        joints, list(state.tool.position), list(state.tool.quaternion)
+    )
+    plan = _Planned(state.tool, joints, state.gripper_opening or 0.0)
+    learned = _learned().get(key, {})
+    steps: list[ActionSequenceStep] = []
+
+    def add(action: ActionSequenceMove | ActionSequenceGripper) -> None:
+        steps.append(ActionSequenceStep(arms={ARM: action}))
+
+    for line in lines:
+        words = _words(line)
+        skill = match(line)
+        entry = learned.get(phrase(line))
+        if entry is not None and not (skill is not None and skill.name in RELATIVE):
+            target = list(entry["joints"])
+            add(ActionSequenceMove(goal=ActionSequenceJointsMovement(joints=target)))
+            plan.tool, plan.joints = await _settle(station, kinematics, target)
+            continue
+        if skill is None:
+            parsed = _reach_goal(words)
+            if parsed is None:
+                raise ValueError(f"no skill for {line!r}, it needs the agent")
+            goal = dict(parsed[0])
+            for axis in goal.pop("here", []):
+                goal[f"{axis}_mm"] = plan.tool.position["xyz".index(axis)] * 1000
+            if goal["extreme"] == "lowest" and "x_mm" in goal:
+                goal["floor_mm"] = min(50.0, plan.tool.position[2] * 1000)
+            solution = await reach.Reacher(station, None, key).solve(
+                reach.Goal.parse(goal), plan.tool
+            )
+            if isinstance(solution, str):
+                raise ValueError(f"{line!r}: {solution}")
+            add(
+                ActionSequenceMove(
+                    goal=ActionSequenceJointsMovement(joints=solution.joints)
+                )
+            )
+            plan.tool, plan.joints = await _settle(station, kinematics, solution.joints)
+            continue
+        if skill.name in ("gripper", "gripper_step"):
+            opening = (
+                skill.value
+                if skill.name == "gripper"
+                else min(max(plan.opening + skill.value, 0.0), 1.0)
+            )
+            centered = await _center_plan(station, plan.tool, plan.opening, opening)
+            if centered is None:
+                add(ActionSequenceGripper(gripper_opening=opening))
+            else:
+                target, orientation, note = centered
+                print(f"  {line}: {note}", flush=True)
+                add(
+                    ActionSequenceMove(
+                        goal=ActionSequencePoseMovement(
+                            position=target, orientation=orientation
+                        ),
+                        gripper_opening=opening,
+                    )
+                )
+                plan.tool, plan.joints = await _settle(
+                    station, kinematics, None, target, orientation
+                )
+            plan.opening = opening
+        elif skill.name == "jog":
+            target, orientation, note, _ = await _jog_pose(
+                station, plan.tool, skill.delta
+            )
+            if note:
+                print(f"  {line}: {note}", flush=True)
+            add(
+                ActionSequenceMove(
+                    goal=ActionSequencePoseMovement(
+                        position=target, orientation=orientation
+                    )
+                )
+            )
+            plan.tool, plan.joints = await _settle(
+                station, kinematics, None, target, orientation
+            )
+        elif skill.name in ("joint", "upright", "level"):
+            target = list(plan.joints)
+            if skill.name == "joint":
+                target[skill.joint] += skill.value
+                if skill.joint == 4 and abs(target[4]) > math.pi:
+                    target[4] = (target[4] + math.pi) % math.tau - math.pi
+            elif skill.name == "upright":
+                target[4] = _upright_roll(plan.tool, target)
+            else:
+                target[3] = _level_flex(plan.tool, target)
+            add(ActionSequenceMove(goal=ActionSequenceJointsMovement(joints=target)))
+            plan.tool, plan.joints = await _settle(station, kinematics, target)
+        elif skill.name == "reset":
+            position, orientation = await reset_pose(station)
+            add(
+                ActionSequenceMove(
+                    goal=ActionSequencePoseMovement(
+                        position=position, orientation=orientation
+                    ),
+                    gripper_opening=0.0,
+                )
+            )
+            plan.tool, plan.joints = await _settle(
+                station, kinematics, None, position, orientation
+            )
+            plan.opening = 0.0
+        else:
+            raise ValueError(f"{line!r} ({skill.name}) cannot go into a sequence")
+    return ActionSequenceRequest(steps=steps)
+
+
+async def compile(
+    lines: list[str], station: StationClient, key: str = "real"
+) -> ProgramCompiled | str:
+    """The compiled program for skill lines, or why the planner or the station rejects it."""
+    try:
+        request = await sequence(lines, station, key)
+    except ValueError as error:
+        return str(error)
+    outcome = await station.compile_action_sequence(request)
+    if isinstance(outcome, ProgramRejected):
+        return "; ".join(
+            f"step {item.step}: {item.detail}" if item.step is not None else item.detail
+            for item in outcome.diagnostics
+        )
+    return outcome
 
 
 async def run(skill: Skill, station: StationClient, lease: Lease) -> bool:
@@ -722,6 +1048,8 @@ async def run(skill: Skill, station: StationClient, lease: Lease) -> bool:
         else:
             joints[3] = _level_flex(state.tool, joints)
         result = await arm.move_to_joints(joints, max_joint_speed=speed)
+    elif skill.name == "contact":
+        result = await _contact(station, arm)
     elif skill.name == "learned":
         result = await arm.move_to_joints(list(skill.joints), max_joint_speed=speed)
     elif skill.name == "rehome":

@@ -1,0 +1,16 @@
+# Guess measurements until replaced with real ones.
+
+[caddy]
+inner_length_m = 0.150  # guess
+inner_width_m = 0.050   # guess
+depth_m = 0.090         # guess
+wall_thickness_m = 0.003  # guess
+divider_thickness_m = 0.003  # guess
+
+[fork]
+length_m = 0.180          # guess
+handle_radius_m = 0.005   # guess — round handle
+head_width_m = 0.030      # guess
+head_length_m = 0.050     # guess
+mass_kg = 0.040           # guess
+start_pose = "face_up"    # lying, head visible from above

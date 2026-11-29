@@ -1,0 +1,16 @@
+<mujoco model="fork_caddy_faceup_fork">
+  <!-- Round-handle fork, face up on the table. Local +X toward the tines.
+       Handle is a cylinder (round). Dims guess — see twin_spec.toml. -->
+  <worldbody>
+    <body name="fork" pos="0.200 0.100 0.010" euler="0 90 0">
+      <freejoint name="fork"/>
+      <!-- Cylinder along local Z before euler; after euler=0 90 0, axis lies in XY. -->
+      <geom name="fork_handle" type="cylinder" size="0.005 0.065"
+            pos="0 0 -0.025" mass="0.025"
+            rgba="0.55 0.35 0.22 1" friction="1 0.05 0.005" condim="4"/>
+      <geom name="fork_head" type="box" size="0.015 0.004 0.025"
+            pos="0 0 0.065" mass="0.015"
+            rgba="0.72 0.74 0.76 1" friction="1 0.05 0.005" condim="4"/>
+    </body>
+  </worldbody>
+</mujoco>

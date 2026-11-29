@@ -1,0 +1,16 @@
+<mujoco model="place_only_fork">
+  <!-- Fork: length 18 cm, handle 1 cm, head 3 cm, mass 40 g. All dims guess (twin_spec).
+       Local +Z toward the tines. Origin at geometric centre. -->
+  <worldbody>
+    <body name="fork" pos="0.350 0.180 0.090">
+      <freejoint name="fork"/>
+      <!-- Start upright above the table; the place stub welds it to the tool. -->
+      <geom name="fork_handle" type="box" size="0.005 0.005 0.065"
+            pos="0 0 -0.025" mass="0.025"
+            rgba="0.72 0.74 0.76 1" friction="1 0.05 0.005" condim="4"/>
+      <geom name="fork_head" type="box" size="0.015 0.004 0.025"
+            pos="0 0 0.065" mass="0.015"
+            rgba="0.72 0.74 0.76 1" friction="1 0.05 0.005" condim="4"/>
+    </body>
+  </worldbody>
+</mujoco>

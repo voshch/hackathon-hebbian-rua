@@ -1,0 +1,21 @@
+# Twin / measurement notes for place_only. Values tagged guess until measured.
+
+[caddy]
+inner_length_m = 0.150  # guess — long axis (two compartments)
+inner_width_m = 0.050   # guess — short axis
+depth_m = 0.090         # guess — floor to rim
+wall_thickness_m = 0.003  # guess
+divider_thickness_m = 0.003  # guess
+# Each compartment after divider: about 0.0735 x 0.050 m (guess)
+compartment_length_m = 0.0735  # guess
+compartment_width_m = 0.050    # guess
+pose_xy = [0.250, -0.080]      # guess — centre of caddy on the table
+rim_z_m = 0.090                # guess — top of walls above table
+
+[fork]
+length_m = 0.180       # guess
+handle_width_m = 0.010 # guess
+head_width_m = 0.030   # guess
+head_length_m = 0.050  # guess — tine section along the long axis
+mass_kg = 0.040        # guess
+neck_below_tines_m = 0.040  # guess — grasp point below tine tips
