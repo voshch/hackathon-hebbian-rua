@@ -1,0 +1,26 @@
+{
+  "name": "mug",
+  "look": {
+    "description": "A white ceramic mug with black MUG lettering and a white loop handle on one side, standing upright."
+  },
+  "contacts": [
+    {
+      "id": "handle",
+      "part": "the middle of the mug handle, seen from above as a short white bar sticking straight out from the side of the mug",
+      "across": "the line from the mug's center out through the handle",
+      "opening": 0.3,
+      "steps": [
+        "open gripper to 30%",
+        "down until contact",
+        "close gripper fully",
+        "up 10cm"
+      ],
+      "pitfalls": [
+        "Hover over the handle, not the mug body: from above the handle is a short bar pointing away from the mug.",
+        "The jaws close across the handle bar, perpendicular to the line from the mug center through the handle."
+      ],
+      "kept": 0
+    }
+  ],
+  "default_contact": "handle"
+}

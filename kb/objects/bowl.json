@@ -1,0 +1,99 @@
+{
+  "name": "bowl",
+  "look": {
+    "description": "A dark brown wood-grain bowl about 15 cm wide, standing upside down on the gray placemat, white barcode sticker on its side, a small round foot ring on top."
+  },
+  "tasks": {
+    "pick": {
+      "task": "pick",
+      "mode": "guided",
+      "grab": "the raised circular foot ring on the bottom of the bowl",
+      "where": "at the center of the upside-down bowl's base",
+      "approach": "from directly above, descending vertically with the jaws centered over the raised foot ring",
+      "grip": "open to 0.50 before descending, then close fully to 0.00",
+      "checklist": [
+        "Position gripper 37 mm above the foot ring (96 mm above the table) with jaws open to 0.50.",
+        "Descend vertically to the grasp point on the foot ring (58 mm above the table).",
+        "Close gripper fully to 0.00.",
+        "Lift vertically 86 mm above the grasp point (144 mm above the table)."
+      ],
+      "pitfalls": [
+        "Ensure the jaws are centered over the foot ring before descending so they do not slip off the curved sides.",
+        "Avoid descending too low or pressing into the bowl."
+      ],
+      "poses": [
+        {
+          "above_grasp_mm": 37.2,
+          "beside_grasp_mm": 19.2,
+          "above_table_mm": 95.5,
+          "gripper": 0.5
+        },
+        {
+          "above_grasp_mm": 0.0,
+          "beside_grasp_mm": 0.0,
+          "above_table_mm": 58.3,
+          "gripper": 0.5
+        },
+        {
+          "above_grasp_mm": 0.0,
+          "beside_grasp_mm": 0.0,
+          "above_table_mm": 58.3,
+          "gripper": 0.0
+        },
+        {
+          "above_grasp_mm": 85.6,
+          "beside_grasp_mm": 4.3,
+          "above_table_mm": 143.9,
+          "gripper": 0.0
+        }
+      ],
+      "lines": [],
+      "replay": [],
+      "grips": [],
+      "source": "real",
+      "recorded": "2026-11-29T07:50:52",
+      "kept": 1
+    }
+  },
+  "notes": [],
+  "pick": [],
+  "place": {},
+  "contacts": [
+    {
+      "id": "rim",
+      "part": "the wall of the small rim on top of the upside-down bowl, on the side closest to the arm",
+      "across": "the rim wall",
+      "opening": 0.3,
+      "steps": [
+        "open gripper to 30%",
+        "down until contact",
+        "close gripper fully",
+        "up 10cm"
+      ],
+      "pitfalls": [
+        "Pinch the rim wall with one jaw inside the ring and one outside; straddling the whole ring closed on nothing.",
+        "The jaws close across the wall, along the line from the ring center to the point nearest the arm."
+      ],
+      "kept": 0
+    },
+    {
+      "id": "foot_ring",
+      "part": "the raised circular foot ring on the bottom of the bowl",
+      "across": "the foot ring",
+      "opening": 0.5,
+      "steps": [
+        "open gripper to 50%",
+        "down 37mm",
+        "close gripper fully",
+        "up 86mm"
+      ],
+      "pitfalls": [
+        "Ensure the jaws are centered over the foot ring before descending so they do not slip off the curved sides.",
+        "Avoid descending too low or pressing into the bowl."
+      ],
+      "kept": 1
+    }
+  ],
+  "default_contact": "rim",
+  "height_mm": null
+}

@@ -1,0 +1,27 @@
+{
+  "name": "cup",
+  "look": {
+    "description": "A large pale green cup turned upside down on the gray placemat, its flat round bottom facing up."
+  },
+  "contacts": [
+    {
+      "id": "bottom",
+      "part": "the center of the upside-down cup's bottom",
+      "across": "the cup",
+      "opening": 1.0,
+      "steps": [
+        "open gripper fully",
+        "down until contact",
+        "up 3cm",
+        "close gripper fully",
+        "up 10cm"
+      ],
+      "pitfalls": [
+        "Take the whole cup between the jaws from above, centered over it, the jaws closing through the cup's center.",
+        "Close around the body about 3 cm above the table, not at the base; a cup wider than the full jaw opening cannot be taken whole."
+      ],
+      "kept": 0
+    }
+  ],
+  "default_contact": "bottom"
+}
