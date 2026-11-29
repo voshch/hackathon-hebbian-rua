@@ -21,7 +21,9 @@ from hackathon.rehearse import ARM
 from hackathon.settings import data_directory
 
 HELP = """\
-pick up the fork   a known object and task with grip points: locate the best grip
+pick up the fork [at the neck]
+                   a known object and task with grip points: locate the named (else
+                   the best) grip
                    point (hackathon.locate), then its skill lines compiled into one
                    action sequence, no Gemini; any failure hands the task to Gemini
                    with the conditioning. Any other line goes the usual skills,
@@ -36,6 +38,7 @@ pick up the fork   a known object and task with grip points: locate the best gri
 The arm is recorded the whole time: every rest point of the tool and gripper."""
 
 HELD_OPENING = 0.03
+LIVE = {"contact"}
 TRANSCRIPT_LINES = 40
 TRANSCRIPT_CHARACTERS = 300
 
@@ -91,7 +94,7 @@ class Teach(Simple):
                 print(f"/{word}: {error}", flush=True)
             return
         match = kb.find_task(task)
-        if match is not None and kb.best_grip(match[0].tasks[match[1]]) is not None:
+        if match is not None and match[0].tasks[match[1]].grips:
             await self._pick(task, *match)
             return
         self._typed.append(task)
@@ -132,35 +135,61 @@ class Teach(Simple):
         return await self._gemini(line, [], low=True)
 
     async def _take(self, grip: kb.GripPoint) -> str:
-        """The grip point's skill lines as one compiled action sequence. Empty when the jaws hold, else why not."""
+        """The grip point's skill lines: compiled action sequences, with closed-loop skills such as contact run live between them. Empty when the jaws hold, else why not."""
         station = self.context.station
         key = "real" if self.context.scenario is None else "sim"
-        try:
-            request = await skills.sequence(grip.steps, station, key)
-        except ValueError as error:
-            return f"the grip lines do not plan: {error}"
-        outcome = await station.compile_action_sequence(request)
-        if isinstance(outcome, ProgramRejected):
-            return "the station rejects the grip lines: " + "; ".join(
-                item.detail for item in outcome.diagnostics
+        chunks: list[tuple[bool, list[str]]] = []
+        for line in grip.steps:
+            skill = skills.match(line)
+            live = skill is not None and skill.name in LIVE
+            if live or not chunks or chunks[-1][0]:
+                chunks.append((live, [line]))
+            else:
+                chunks[-1][1].append(line)
+        for live, chunk in chunks:
+            if live:
+                skill = skills.match(chunk[0])
+                assert skill is not None
+                print(f"live: {chunk[0]}", flush=True)
+                if not await skills.run(skill, station, self.context.lease):
+                    return f"'{chunk[0]}' did not complete"
+                continue
+            try:
+                request = await skills.sequence(chunk, station, key)
+            except ValueError as error:
+                return f"the grip lines do not plan: {error}"
+            outcome = await station.compile_action_sequence(request)
+            if isinstance(outcome, ProgramRejected):
+                return "the station rejects the grip lines: " + "; ".join(
+                    item.detail for item in outcome.diagnostics
+                )
+            print(
+                f"compiled {len(request.steps)} steps: {'; '.join(chunk)}", flush=True
             )
-        print(
-            f"compiled {len(request.steps)} steps: {'; '.join(grip.steps)}", flush=True
-        )
-        record_ = await self.context.lease.arm(ARM).run_action_sequence(
-            [step.arms[ARM] for step in request.steps]
-        )
-        if not isinstance(record_.phase, ActionSequenceCompleted):
-            return f"the grip sequence stopped: {record_.phase}"
+            record_ = await self.context.lease.arm(ARM).run_action_sequence(
+                [step.arms[ARM] for step in request.steps]
+            )
+            if not isinstance(record_.phase, ActionSequenceCompleted):
+                return f"the grip sequence stopped: {record_.phase}"
         opening = (await station.arm(ARM).state()).gripper_opening or 0.0
         if any("close" in line for line in grip.steps) and opening < HELD_OPENING:
             return f"the jaws closed on nothing ({opening:.2f})"
         return ""
 
-    async def _pick(self, task: str, entry: kb.ObjectEntry, name: str) -> None:
+    async def _pick(
+        self, task: str, entry: kb.ObjectEntry, name: str, contact: str
+    ) -> None:
         conditioning = entry.tasks[name]
-        grip = kb.best_grip(conditioning)
-        assert grip is not None
+        grip = kb.grip_for(conditioning, contact)
+        if grip is None:
+            known = ", ".join(f"{item.id} ({item.part})" for item in conditioning.grips)
+            print(
+                f"no contact point '{contact}' on the {entry.name}, known: {known}. "
+                f"Which one? e.g. {conditioning.task} the "
+                f"{entry.name.replace('_', ' ')} at {conditioning.grips[0].id}",
+                flush=True,
+            )
+            return
         print(
             f"'{conditioning.task}' on the {entry.name}: locating {grip.part}",
             flush=True,

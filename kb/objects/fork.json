@@ -83,14 +83,16 @@
           "opening": 0.25,
           "steps": [
             "open gripper to 25%",
-            "down 14mm",
+            "down until contact",
+            "up 10mm",
             "close gripper fully",
             "all the way up"
           ],
           "pitfalls": [
             "Stop the descent at 20 mm above the table, lower (15 mm) is too far."
           ],
-          "kept": 2
+          "kept": 2,
+          "id": "neck"
         }
       ]
     }

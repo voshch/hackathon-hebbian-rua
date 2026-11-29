@@ -328,13 +328,29 @@ def mentioned(text: str) -> list[ObjectEntry]:
     ]
 
 
-def find_task(text: str) -> tuple[ObjectEntry, str] | None:
-    """The known object and task key a line asks for, e.g. "pick up the fork" -> (fork, pick)."""
-    for entry in mentioned(text):
-        wanted = task_key(text, entry.name)
+def find_task(text: str) -> tuple[ObjectEntry, str, str] | None:
+    """The known object, task key and contact point a line asks for: "pick up the fork at the neck" -> (fork, pick, neck)."""
+    head, at, contact = text.partition(" at ")
+    asked = head if at else text
+    for entry in mentioned(asked):
+        wanted = task_key(asked, entry.name)
         for name in entry.tasks:
             if wanted == name or wanted.startswith(f"{name}_"):
-                return entry, name
+                return entry, name, contact.strip()
+    return None
+
+
+def grip_for(conditioning: Conditioning, contact: str = "") -> GripPoint | None:
+    """The grip point a contact point names, by id or by the words of its part; the best one without a contact point."""
+    if not contact:
+        return best_grip(conditioning)
+    words = [word for word in key(contact).split("_") if word not in FILLER]
+    for grip in conditioning.grips:
+        if grip.id == "_".join(words) or grip.id in words:
+            return grip
+    for grip in conditioning.grips:
+        if words and all(word in key(grip.part).split("_") for word in words):
+            return grip
     return None
 
 
