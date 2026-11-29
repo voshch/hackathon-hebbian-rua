@@ -24,7 +24,7 @@ RUN arch="$(dpkg --print-architecture | sed 's/amd64/x64/')" \
 RUN userdel -r ubuntu 2>/dev/null || true \
     && (getent group ${USER_GID} >/dev/null || groupadd -g ${USER_GID} dev) \
     && useradd -m -s /bin/bash -u ${USER_UID} -g ${USER_GID} dev \
-    && mkdir -p /home/dev/venv /home/dev/.cache /home/dev/.local/share/uv /workspace \
+    && mkdir -p /home/dev/venv /home/dev/.cache/huggingface /home/dev/.config /home/dev/.local/share/uv /workspace \
     && chown -R ${USER_UID}:${USER_GID} /home/dev /workspace
 
 ENV UV_PROJECT_ENVIRONMENT=/home/dev/venv \

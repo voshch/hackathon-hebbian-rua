@@ -1,6 +1,7 @@
 """Physical SO-101: the RUA station drives the arm, Rerun mirrors its measured joints."""
 
 import asyncio
+import contextlib
 import logging
 import subprocess
 import time
@@ -62,7 +63,18 @@ async def watch(
 ) -> None:
     """Wait for the station, then mirror the arm to Rerun until the station exits."""
     async with StationClient(station_url, media_server=media_url) as client:
-        await wait_for_station(client, READY_SECONDS)
+        exited = asyncio.ensure_future(asyncio.to_thread(process.wait))
+        ready = asyncio.ensure_future(wait_for_station(client, READY_SECONDS))
+        await asyncio.wait({exited, ready}, return_when=asyncio.FIRST_COMPLETED)
+        if not ready.done():
+            ready.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await ready
+            raise RuntimeError(
+                f"the station exited with code {process.returncode} before it was "
+                "ready, see hk logs"
+            )
+        ready.result()
         if rerun is None:
             if on_ready is not None:
                 on_ready()
