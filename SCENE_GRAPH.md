@@ -177,9 +177,13 @@ acts and learns. Each step:
    on something. The opening alone cannot tell: in a live sim run Gemini said it
    had picked the fork with the gripper at 0.09 while the fork stayed on the tray,
    and a release leaves the gripper at 0.4 with nothing in it.
-4. **Place:** "put the <item> in the utensil caddy and release it", "stand the
-   <item> upright in the dish rack and release it", or "set the <item> in the rack
-   basket and release it". One fixed wording per destination type, so a kept place
+4. **Place:** "put the <item> in the utensil caddy and release it", "put the
+   <item> in the dish rack", or "put the <item> in the drying spot". Each names a
+   destination in the knowledge base (`kb/objects/utensil_caddy.json`,
+   `dish_rack.json`, `drying_spot.json`), so teach's general place takes it: locate
+   over the destination's opening, down until contact, open, up. On the real rack,
+   bowls and cups go to the drying spot beside the rack's robot side
+   (`real_rack.DRYING`). One fixed wording per destination type, so a kept place
    is reused for the next item of that kind. The context says the item is already
    held (in the first live run Gemini went back to pick it up again), and for the
    caddy it gives a release that reaches it: lift to 130 mm, tilt the jaws 15°

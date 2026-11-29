@@ -41,6 +41,7 @@ WIRE = 0.005
 PLATE = (0.128, 0.015)  # diameter, thickness of the wooden plates
 CADDY = (0.035, 0.105)  # along, across the rack
 CADDY_RIM_Z = 0.10  # height of the caddy's top opening above the table
+DRYING = (0.16, 0.12)  # along, across the rack: bowls and cups, beside its robot side
 MAX_LEAN = 85.0
 
 
@@ -76,7 +77,23 @@ def places(
     platform = Place(
         "platform", "tray", *box(-0.25, 0.30, 0.30), -0.01, 0.06, 99
     )  # where the items wait; its pose is a stand-in until measured from the robot
-    return [platform, *slots, caddy]
+    middle = (LOOPS - 1) / 2 * PITCH
+    cx, cy = origin[0] + middle * axis[0], origin[1] + middle * axis[1]
+    side = (-axis[1], axis[0])
+    if side[0] * cx + side[1] * cy > 0:
+        side = (-side[0], -side[1])
+    offset = DEPTH / 2 + DRYING[1] / 2 + 0.02
+    drying = Place(
+        "drying_spot",
+        "basket",
+        cx + side[0] * offset,
+        cy + side[1] * offset,
+        *((DRYING[0], DRYING[1]) if axis[0] else (DRYING[1], DRYING[0])),
+        -0.01,
+        0.12,
+        4,
+    )
+    return [platform, *slots, caddy, drying]
 
 
 def rack_coordinate(bases: np.ndarray, numbers: np.ndarray) -> tuple[np.ndarray, float]:

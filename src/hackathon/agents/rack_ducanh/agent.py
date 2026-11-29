@@ -65,8 +65,8 @@ CLOSE_SPEED = 0.4  # rad/s for the closing that checks whether something is held
 # Gemini as context instead.
 PUT = {
     "caddy": "put the {name} in the utensil caddy and release it",
-    "slot": "stand the {name} upright in the dish rack and release it",
-    "basket": "set the {name} in the rack basket and release it",
+    "slot": "put the {name} in the dish rack",
+    "basket": "put the {name} in the drying spot",
 }
 # Diameter and thickness of plates that stand in the rack: the thin wooden plates
 # (140 x 8 mm in dish_rack_lean); the real ones are in real_rack.
