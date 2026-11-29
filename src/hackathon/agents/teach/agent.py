@@ -12,25 +12,27 @@ from pydantic import BaseModel
 from hackathon import kb
 from hackathon.agent import Context
 from hackathon.agents.simple.agent import Simple, outcome
+from hackathon.agents.teach import record
 from hackathon.agents.teach.look import Wrist
 from hackathon.rehearse import ARM
 
 HELP = """\
-/object NAME [DEG]  select an object, anchored at the tool now, start recording
-                    (hover over the object first, DEG is its heading, default 0)
-/slot NAME [DEG]    select a slot for the held object, anchored at the tool now
-/look TEXT          describe the selected object or slot for the camera
-/feature TEXT       part that fixes its heading (handle, head), "-" for none
-/mark               restart recording from now
-/steps              show the moves recorded since /object, /slot or /mark
-/save pick [NOTE]   keep the recorded moves as a way to pick the object
-/save place [NOTE]  keep them as a way to set the object into the slot
-/try pick [N] [DEG] replay pick solution N (best first) anchored at the tool now
-/try place [N] [DEG] same for placing into the selected slot
-/good, /bad         score the last /try
-/forget             drop the last saved solution
-/show [NAME]        the knowledge base, or one object
-Any other line goes to Gemini with RUA's robot tools and what the base knows."""
+/object NAME [DEG]   select an object and start recording keyframes (DEG: its heading)
+/slot NAME [DEG]     select a slot for the held object and start recording keyframes
+/look TEXT           describe the selected object or slot
+/feature TEXT        part that fixes its heading (handle, head), "-" for none
+/mark                restart recording from now
+/steps               show the moves the keyframes so far turn into
+/save pick [NOTE]    keep the moves from the pre-grasp hover through the close and lift,
+                     anchored where the jaws closed
+/save place [NOTE]   keep the moves, anchored where the jaws opened
+/try pick [N] [DEG]  hover the tool over the spot to grasp first, then replay solution N
+/try place [N] [DEG] hover over the spot to release first, then replay
+/good, /bad          score the last /try
+/forget              drop the last saved solution
+/show [NAME]         the knowledge base, or one object
+Keyframes come from the arm itself: every time it comes to rest, whatever moved it.
+Any other line goes to the usual skills, reach or Gemini path."""
 
 HELD_OPENING = 0.03
 
@@ -62,7 +64,10 @@ class Teach(Simple):
         self._slot: kb.SlotEntry | None = None
         self._slot_anchor: kb.Anchor | None = None
         self._selected: kb.ObjectEntry | kb.SlotEntry | None = None
-        self._mark = 0
+        self._recorder = record.Recorder(context.station)
+        self._heading = 0.0
+        self._slot_heading = 0.0
+        self._typed: list[str] = []
         self._news: list[str] = []
         self._tried: kb.Solution | None = None
         self._saved: tuple[list[kb.Solution], kb.Solution] | None = None
@@ -85,6 +90,7 @@ class Teach(Simple):
 
     async def solve(self, task: str) -> None:
         if not task.startswith("/"):
+            self._typed.append(task)
             if self._news:
                 task = "\n".join([*self._news, "", f"Instruction: {task}"])
                 self._news = []
@@ -100,21 +106,10 @@ class Teach(Simple):
         except RuntimeError as error:
             print(f"/{word}: {error}", flush=True)
 
-    def _transcript(self) -> list[dict[str, Any]]:
-        path = self.context.record / "transcript.jsonl"
-        if not path.is_file():
-            return []
-        return [json.loads(line) for line in path.read_text().splitlines()]
-
-    def _recorded(self) -> list[dict[str, Any]]:
-        return [
-            entry
-            for entry in self._transcript()[self._mark :]
-            if entry["tool"] == "action_sequence" and not entry["is_error"]
-        ]
-
     def _restart(self) -> None:
-        self._mark = len(self._transcript())
+        self._typed = []
+        self._recorder.start()
+        print("recording keyframes, each time the arm comes to rest", flush=True)
 
     def _need_object(self) -> kb.ObjectEntry:
         if self._object is None:
@@ -156,9 +151,9 @@ class Teach(Simple):
         self._object = self._selected = entry
         self._slot = self._slot_anchor = None
         print(f"{entry.name}: {entry.look.description}", flush=True)
+        self._heading = heading
         self._anchor = await self._wrist.here(heading)
         await self._wrist.frame(save=f"object-{entry.name}")
-        print(f"anchored the {entry.name} at {self._anchor}", flush=True)
         self._restart()
         self._news.append(kb.render(entry, self._anchor))
         self._summary(entry)
@@ -173,9 +168,9 @@ class Teach(Simple):
             kb.save(entry)
         self._slot = self._selected = entry
         print(f"{entry.name}: {entry.look.description}", flush=True)
+        self._slot_heading = heading
         self._slot_anchor = await self._wrist.here(heading)
         await self._wrist.frame(save=f"slot-{entry.name}")
-        print(f"anchored {entry.name} at {self._slot_anchor}", flush=True)
         self._restart()
         news = [f"The slot {entry.name}: {entry.look.description}"]
         news.append(f"It was located at {self._slot_anchor}.")
@@ -204,33 +199,28 @@ class Teach(Simple):
         print("recording from here", flush=True)
 
     async def _do_steps(self, _: str) -> None:
-        recorded = self._recorded()
-        if not recorded:
-            print("nothing recorded yet", flush=True)
-        for number, entry in enumerate(recorded, 1):
-            print(f"{number}. {json.dumps(entry['arguments'])}", flush=True)
+        await self._recorder.flush()
+        if not self._recorder.keys:
+            print("no keyframes yet", flush=True)
+        for number, call in enumerate(record.calls(self._recorder.keys), 1):
+            print(f"{number}. {json.dumps(call)}", flush=True)
 
-    async def _draft(self, what: str, note: str) -> Draft:
-        lines = []
-        for entry in self._transcript()[self._mark :]:
-            result = json.dumps(entry["result"])[:400]
-            status = "error" if entry["is_error"] else "ok"
-            lines.append(
-                f"{entry['tool']} {json.dumps(entry['arguments'])} -> {status} {result}"
-            )
+    async def _draft(self, what: str, note: str, calls: list[dict[str, Any]]) -> Draft:
         jpeg = await self._wrist.frame(save=f"saved-{kb.key(what)}")
         return await self.context.gemini.ask(
             [
                 types.Part.from_bytes(data=jpeg, mime_type="image/jpeg"),
-                f"A robot arm was taught to {what}. These are the robot tool calls "
-                "since teaching started, with their outcomes:\n"
-                + "\n".join(lines)
+                f"A robot arm was taught to {what}. The teacher's instructions, in "
+                "order:\n"
+                + "\n".join(self._typed or ["none"])
+                + "\nThe moves kept, as RUA action_sequence calls in base-frame mm:\n"
+                + "\n".join(json.dumps(call) for call in calls)
                 + f"\nThe teacher's note: {note or 'none'}\n"
                 "The image is the wrist camera now. strategy: the reusable idea in two "
                 "sentences, in terms of the object (which part, from which side, "
                 "approach, tilt, gripper opening, order of moves). when: the "
                 "situation and constraints this solution suits, from the note and "
-                "the calls.",
+                "the moves.",
             ],
             Draft,
         )
@@ -238,29 +228,30 @@ class Teach(Simple):
     async def _do_save(self, rest: str) -> None:
         kind, _, note = rest.partition(" ")
         entry = self._need_object()
+        await self._recorder.flush()
+        keys = self._recorder.keys
         if kind == "pick":
-            anchor, solutions, what = (
-                self._anchor,
-                entry.pick,
-                f"pick up the {entry.name}",
-            )
+            kept, point = record.pick(keys)
+            solutions, what = entry.pick, f"pick up the {entry.name}"
         elif kind == "place":
             slot = self._need_slot()
-            anchor = self._slot_anchor
+            kept, point = record.place(keys)
             solutions = entry.place.setdefault(slot.name, [])
             what = f"set the {entry.name} into {slot.name}"
         else:
             raise RuntimeError("usage: /save pick|place [NOTE]")
-        if anchor is None:
-            raise RuntimeError("nothing anchored, /object or /slot first")
-        recorded = self._recorded()
-        if not recorded:
-            raise RuntimeError("no completed action_sequence since the mark")
-        draft = await self._draft(what, note)
+        self._recorder.stop()
+        anchor = kb.Anchor(
+            x=point.position_mm[0] / 1000,
+            y=point.position_mm[1] / 1000,
+            heading_degrees=self._heading if kind == "pick" else self._slot_heading,
+        )
+        calls = record.calls(kept)
+        draft = await self._draft(what, note, calls)
         solution = kb.Solution(
             strategy=draft.strategy,
             when=draft.when,
-            calls=[kb.into_anchor(item["arguments"], anchor) for item in recorded],
+            calls=[kb.into_anchor(call, anchor) for call in calls],
             anchor=anchor,
             source=self.context.scenario.name if self.context.scenario else "real",
         )
@@ -270,8 +261,9 @@ class Teach(Simple):
         path = kb.save(entry)
         self._saved = (solutions, solution)
         print(
-            f"saved {kind} {len(solutions)} with {len(recorded)} moves to {path}\n"
-            f"strategy: {solution.strategy}\nwhen: {solution.when}",
+            f"saved {kind} {len(solutions)}: {len(calls)} moves from {len(keys)} "
+            f"keyframes, anchored where the jaws {'closed' if kind == 'pick' else 'opened'} "
+            f"{anchor}, to {path}\nstrategy: {solution.strategy}\nwhen: {solution.when}",
             flush=True,
         )
 
@@ -288,10 +280,10 @@ class Teach(Simple):
         kind, *numbers = rest.split()
         entry = self._need_object()
         if kind == "pick":
-            name, solutions = entry.name, entry.pick
+            solutions = entry.pick
         elif kind == "place":
             slot = self._need_slot()
-            name, solutions = slot.name, entry.place.get(slot.name, [])
+            solutions = entry.place.get(slot.name, [])
         else:
             raise RuntimeError("usage: /try pick|place [N]")
         ranked = kb.ranked(solutions)
@@ -300,8 +292,13 @@ class Teach(Simple):
         if not 0 <= index < len(ranked):
             raise RuntimeError(f"{len(ranked)} {kind} solutions for {entry.name}")
         solution = ranked[index]
+        self._recorder.stop()
         anchor = await self._wrist.here(heading)
-        print(f"{name} at {anchor}, replaying: {solution.strategy}", flush=True)
+        print(
+            f"replaying around the tool now, {anchor}, as the point where the jaws "
+            f"{'close' if kind == 'pick' else 'open'}: {solution.strategy}",
+            flush=True,
+        )
         report = await self._replay(solution, anchor)
         self._tried = solution
         state = await self.context.station.arm(ARM).state()
@@ -322,6 +319,18 @@ class Teach(Simple):
             result = await self._tools.execute_one(
                 RobotToolCall(f"kb-{number}", "action_sequence", arguments)
             )
+            with (self.context.record / "tries.jsonl").open("a") as log:
+                log.write(
+                    json.dumps(
+                        {
+                            "move": number,
+                            "arguments": arguments,
+                            "is_error": result.is_error,
+                            "result": result.model_data,
+                        }
+                    )
+                    + "\n"
+                )
             for line in outcome(result) or [""]:
                 print(f"  move {number}: {line}", flush=True)
             if result.is_error:
