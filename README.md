@@ -224,15 +224,17 @@ Menagerie SO-101 model is fetched once at a pinned commit into
 ## Real robot
 
 The agent only talks to the RUA station, so the same code drives a physical
-SO-101. Calibrate the arm on the host first, either with `so101-calibrate` (then
-`profile = "auto"`) or with LeRobot and a private RUA profile such as
-`~/.config/rua/so101.toml` (see RUA's `docs/hardware.md`). Then set `[real]` in
-`hackathon.toml`, for example:
+SO-101. Register the arm on the host first: its USB serial needs an
+`arms/<serial>/` entry in your so101-arm-configs checkout (see RUA's
+`docs/so101-calibration.md`), and `rua so101-discover` must list it as
+`registered`. With `profile = "auto"` the station picks the registered arm and
+its wrist camera on its own. To name cameras, run `rua camera-devices` and set
+`[real]`, for example:
 
 ```toml
 [real]
-profile = "~/.config/rua/so101.toml"
-cameras = ["top=/dev/video0"]
+profile = "auto"
+cameras = ["top=4"]
 ```
 
 and start it like the simulator:
@@ -242,7 +244,8 @@ and start it like the simulator:
 ```
 
 On the host, `--real` recreates the container with `/dev` (serial and video
-devices), `~/.config/rua`, `~/.livekit` and the arm registry passed in, and the
+devices), `~/.config/rua`, `~/.livekit` and the arm registry passed in (run
+`rua so101-discover` inside it to check the arm is seen), and the
 container keeps them until `./hk compose down`. Rerun mirrors the arm from the
 station's measured joints (about 10 updates a second) and shows the configured
 cameras. Docker on macOS cannot pass USB devices, so on a Mac run natively:
