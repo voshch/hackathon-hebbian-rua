@@ -1,0 +1,242 @@
+{
+  "name": "fork",
+  "look": {
+    "description": "A shiny silver metal fork with four tines and a dark brown handle, resting diagonally on a light gray woven placemat.",
+    "feature": "the four-tined head"
+  },
+  "pick": [
+    {
+      "strategy": "Approach the fork straight down from above with no tilt, opening the gripper partway to about 0.45 and aligning the jaw yaw perpendicular to the fork's lengthwise axis so the fingers straddle the narrow metal neck where the handle meets the shaft. Lower cleanly over the neck to table height before closing the gripper fully, and if the grasp is off-center, lift slightly while reopening and shift laterally across the shaft before re-lowering and closing.",
+      "when": "Suits picking up a fork lying flat on a surface when a top-down vertical approach is clear of obstacles and the fork's orientation allows aligning the jaw yaw within reachable joint limits around a thin cylindrical neck.",
+      "calls": [
+        {
+          "steps": [
+            {
+              "goal": {
+                "position_mm": [
+                  -3.8,
+                  41.5,
+                  92.7
+                ],
+                "orientation": {
+                  "jaw_yaw_degrees": -131.0,
+                  "approach": "down"
+                }
+              }
+            }
+          ]
+        },
+        {
+          "steps": [
+            {
+              "goal": {
+                "position_mm": [
+                  -26.2,
+                  98.9,
+                  90
+                ],
+                "orientation": {
+                  "jaw_yaw_degrees": -131.0,
+                  "approach": "down"
+                }
+              }
+            }
+          ]
+        },
+        {
+          "steps": [
+            {
+              "goal": {
+                "position_mm": [
+                  -36.2,
+                  106.9,
+                  60
+                ],
+                "orientation": {
+                  "approach": "down",
+                  "jaw_yaw_degrees": -131.0
+                }
+              }
+            }
+          ]
+        },
+        {
+          "steps": [
+            {
+              "goal": {
+                "position_mm": [
+                  -35.5,
+                  104.8,
+                  30
+                ],
+                "orientation": {
+                  "approach": "down",
+                  "jaw_yaw_degrees": -131.0
+                }
+              }
+            }
+          ]
+        },
+        {
+          "steps": [
+            {
+              "goal": {
+                "position_mm": [
+                  -13.2,
+                  99.9,
+                  45
+                ],
+                "orientation": {
+                  "jaw_yaw_degrees": -131.0,
+                  "approach": "down"
+                }
+              }
+            }
+          ]
+        },
+        {
+          "steps": [
+            {
+              "goal": {
+                "position_mm": [
+                  -10.2,
+                  93.9,
+                  35
+                ],
+                "orientation": {
+                  "approach": "down",
+                  "jaw_yaw_degrees": -131.0
+                }
+              }
+            }
+          ]
+        },
+        {
+          "steps": [
+            {
+              "goal": {
+                "orientation": {
+                  "jaw_yaw_degrees": 177.0,
+                  "approach": "down"
+                },
+                "position_mm": [
+                  -7.2,
+                  90.9,
+                  35
+                ]
+              },
+              "gripper_opening": 0.45
+            }
+          ]
+        },
+        {
+          "steps": [
+            {
+              "goal": {
+                "position_mm": [
+                  -9.2,
+                  103.9,
+                  30
+                ],
+                "orientation": {
+                  "approach": "down",
+                  "jaw_yaw_degrees": 177.0
+                }
+              }
+            }
+          ]
+        },
+        {
+          "steps": [
+            {
+              "goal": {
+                "position_mm": [
+                  -9.2,
+                  107.9,
+                  14
+                ],
+                "orientation": {
+                  "approach": "down",
+                  "jaw_yaw_degrees": 177.0
+                }
+              }
+            }
+          ]
+        },
+        {
+          "steps": [
+            {
+              "goal": {
+                "position_mm": [
+                  -8.7,
+                  106.4,
+                  6
+                ],
+                "orientation": {
+                  "jaw_yaw_degrees": 177.0,
+                  "approach": "down"
+                }
+              }
+            }
+          ]
+        },
+        {
+          "steps": [
+            {
+              "gripper_opening": 0
+            }
+          ]
+        },
+        {
+          "steps": [
+            {
+              "goal": {
+                "orientation": {
+                  "approach": "down",
+                  "jaw_yaw_degrees": 177.0
+                },
+                "position_mm": [
+                  -6.2,
+                  105.9,
+                  18
+                ]
+              },
+              "gripper_opening": 0.45
+            },
+            {
+              "goal": {
+                "position_mm": [
+                  3.8,
+                  105.9,
+                  10
+                ],
+                "orientation": {
+                  "approach": "down",
+                  "jaw_yaw_degrees": 177.0
+                }
+              }
+            }
+          ]
+        },
+        {
+          "steps": [
+            {
+              "gripper_opening": 0
+            }
+          ]
+        }
+      ],
+      "anchor": {
+        "x": 0.128215956198431,
+        "y": 0.05411344459109402,
+        "heading_degrees": 0.0
+      },
+      "source": "real",
+      "recorded": "2026-11-29T04:40:14",
+      "tries": 1,
+      "successes": 1
+    }
+  ],
+  "place": {},
+  "notes": []
+}
