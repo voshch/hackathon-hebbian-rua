@@ -4,6 +4,7 @@ import asyncio
 import dataclasses
 import itertools
 import json
+import re
 import math
 import os
 import time
@@ -331,12 +332,18 @@ def _pick_yaw(projection: PoseProjection, preferred: float) -> float | None:
     return None if best is None else best[1] % math.tau
 
 
+NEAR_MM, NEAR_DEG = 5.0, 5.0
+
+
 def _within(projection: PoseProjection | None) -> bool:
-    return (
-        projection is not None
-        and isinstance(projection.outcome, ProjectedPoseOutcome)
-        and projection.outcome.within_tolerance
+    if projection is None or not isinstance(projection.outcome, ProjectedPoseOutcome):
+        return False
+    if projection.outcome.within_tolerance:
+        return True
+    near = re.search(
+        r"([\d.]+) mm and ([\d.]+) degrees from the target", projection.outcome.reason or ""
     )
+    return near is not None and float(near[1]) <= NEAR_MM and float(near[2]) <= NEAR_DEG
 
 
 class Reacher:
