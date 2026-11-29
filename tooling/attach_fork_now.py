@@ -8,7 +8,6 @@ from __future__ import annotations
 
 import json
 import time
-from pathlib import Path
 
 from hackathon.agents.place.held_fork import FORK_IN_TOOL
 from hackathon.agents.place.sim_hold import hold_path, start_hold, stop_hold
