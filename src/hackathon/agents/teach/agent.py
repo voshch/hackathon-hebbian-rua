@@ -185,7 +185,8 @@ class Teach(Simple):
             known = ", ".join(f"{item.id} ({item.part})" for item in conditioning.grips)
             print(
                 f"no contact point '{contact}' on the {entry.name}, known: {known}. "
-                f"Which one? e.g. {conditioning.task} the "
+                f"Which one? e.g. "
+                f"{'pick up' if conditioning.task == 'pick' else conditioning.task} the "
                 f"{entry.name.replace('_', ' ')} at {conditioning.grips[0].id}",
                 flush=True,
             )
