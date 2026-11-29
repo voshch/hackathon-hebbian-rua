@@ -15,6 +15,12 @@ RUN apt-get update \
 
 COPY --from=uv /uv /uvx /usr/local/bin/
 
+ARG NODE_VERSION=22.22.2
+
+RUN arch="$(dpkg --print-architecture | sed 's/amd64/x64/')" \
+    && curl -fsSL "https://nodejs.org/dist/v${NODE_VERSION}/node-v${NODE_VERSION}-linux-${arch}.tar.gz" \
+        | tar -xz -C /usr/local --strip-components=1 --exclude='*.md' --exclude=LICENSE
+
 RUN userdel -r ubuntu 2>/dev/null || true \
     && (getent group ${USER_GID} >/dev/null || groupadd -g ${USER_GID} dev) \
     && useradd -m -s /bin/bash -u ${USER_UID} -g ${USER_GID} dev \
@@ -33,6 +39,8 @@ USER dev
 WORKDIR /workspace
 
 RUN uv python install 3.13
+
+RUN npx --yes skills add Hebbian-Robotics/rua-hackathon-skill --skill rua-hackathon-setup -g -a claude-code -y
 
 RUN printf '%s\n' '[ -f /workspace/tooling/bashrc ] && . /workspace/tooling/bashrc' >> /home/dev/.bashrc
 
