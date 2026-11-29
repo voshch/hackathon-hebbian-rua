@@ -18,6 +18,7 @@ MOVED_MM = 3.0
 TURNED_DEGREES = 3.0
 GRIPPER_CHANGED = 0.05
 PREGRASP_MM = 20.0
+LIFT_MM = 10.0
 
 
 @dataclass(frozen=True)
@@ -144,6 +145,19 @@ def _opens(previous: Key, key: Key) -> bool:
     return key.opening > previous.opening + GRIPPER_CHANGED
 
 
+def _holds(keys: list[Key], index: int) -> bool:
+    """The close from keys[index] to keys[index + 1] came after an open and leads into a lift with the jaws still closed."""
+    closed = keys[index + 1].opening
+    if not any(key.opening > closed + GRIPPER_CHANGED for key in keys[: index + 1]):
+        return False
+    for key in keys[index + 2 :]:
+        if key.opening > closed + GRIPPER_CHANGED:
+            return False
+        if key.position_mm[2] >= keys[index].position_mm[2] + LIFT_MM:
+            return True
+    return False
+
+
 def _relative(key: Key, grasp: Key, opening: float) -> kb.RelativePose:
     return kb.RelativePose(
         above_grasp_mm=round(key.position_mm[2] - grasp.position_mm[2], 1),
@@ -156,7 +170,7 @@ def _relative(key: Key, grasp: Key, opening: float) -> kb.RelativePose:
 def relative(keys: list[Key]) -> list[kb.RelativePose]:
     """Rest points relative to the grasp that held, merged into one hover, one descent, a full close and the lift.
 
-    The grasp that held is the last close. Without a close, the points run from the last one well above where the jaws opened, else the last one, unmerged.
+    The grasp that held is the last close after an open that leads into a lift with the jaws still closed, so a reset's close or a missed close is skipped. Without a close, the points run from the last one well above where the jaws opened, else the last one, unmerged.
     """
     if not keys:
         return []
@@ -175,8 +189,10 @@ def relative(keys: list[Key]) -> list[kb.RelativePose]:
         ]
         start = above[-1] if above else 0
         return [_relative(key, grasp, key.opening) for key in keys[start:]]
-    grasp = keys[closes[-1]]
-    before = keys[: closes[-1] + 1]
+    held = [index for index in closes if _holds(keys, index)]
+    close = held[-1] if held else closes[-1]
+    grasp = keys[close]
+    before = keys[: close + 1]
     opening = max(key.opening for key in before)
     hovers = [
         key
@@ -188,7 +204,7 @@ def relative(keys: list[Key]) -> list[kb.RelativePose]:
         poses.append(_relative(hovers[-1], grasp, opening))
     poses.append(_relative(grasp, grasp, opening))
     poses.append(_relative(grasp, grasp, 0.0))
-    after = keys[closes[-1] + 2 :]
+    after = keys[close + 2 :]
     if after:
         lift = max(after, key=lambda key: key.position_mm[2])
         poses.append(_relative(lift, grasp, 0.0))
