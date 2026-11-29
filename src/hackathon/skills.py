@@ -46,6 +46,75 @@ def _words(text: str) -> list[str]:
     return re.findall(r"[+-]?\d+(?:\.\d+)?|[a-z]+", text.lower())
 
 
+NUMBER_WORDS = {
+    "zero": 0,
+    "one": 1,
+    "two": 2,
+    "three": 3,
+    "four": 4,
+    "five": 5,
+    "six": 6,
+    "seven": 7,
+    "eight": 8,
+    "nine": 9,
+    "ten": 10,
+    "eleven": 11,
+    "twelve": 12,
+    "thirteen": 13,
+    "fourteen": 14,
+    "fifteen": 15,
+    "sixteen": 16,
+    "seventeen": 17,
+    "eighteen": 18,
+    "nineteen": 19,
+    "twenty": 20,
+    "thirty": 30,
+    "forty": 40,
+    "fifty": 50,
+    "sixty": 60,
+    "seventy": 70,
+    "eighty": 80,
+    "ninety": 90,
+    "couple": 2,
+    "few": 3,
+}
+
+
+def _numbers(words: list[str]) -> list[str]:
+    """Number words as digits: two, twenty five, a or half a before a unit."""
+    units = knowledge()["jog"]["units"]
+    out: list[str] = []
+    index = 0
+    while index < len(words):
+        word = words[index]
+        if word in NUMBER_WORDS or word == "hundred":
+            total = 0.0
+            while index < len(words) and (
+                words[index] in NUMBER_WORDS or words[index] in ("hundred", "and")
+            ):
+                if words[index] == "hundred":
+                    total = max(total, 1) * 100
+                elif words[index] != "and":
+                    total += NUMBER_WORDS[words[index]]
+                index += 1
+            if index < len(words) and words[index] == "of":
+                index += 1
+            out.append(f"{total:g}")
+            continue
+        rest = words[index + 1 :]
+        if word == "half" and rest[:1] == ["a"] and rest[1:2] and rest[1] in units:
+            out.append("0.5")
+            index += 2
+            continue
+        if word in ("a", "an") and rest[:1] and rest[0] in units:
+            out.append("1")
+            index += 1
+            continue
+        out.append(word)
+        index += 1
+    return out
+
+
 def _number(word: str) -> float | None:
     return float(word) if re.fullmatch(r"[+-]?\d+(?:\.\d+)?", word) else None
 
@@ -107,6 +176,9 @@ def _joint(words: list[str]) -> Skill | None:
     return Skill("joint", value=math.radians(sign * degrees), joint=index)
 
 
+_last_jog_mm: float | None = None
+
+
 def _jog(words: list[str]) -> Skill | None:
     jog = knowledge()["jog"]
     directions, units, amounts = jog["directions"], jog["units"], jog["amounts"]
@@ -129,6 +201,8 @@ def _jog(words: list[str]) -> Skill | None:
         return None
     if number is not None:
         size = number * units["cm"]
+    if "more" in words and size is None:
+        size = _last_jog_mm
     millimeters = jog["default_mm"] if size is None else size
     total = [sum(axis) for axis in zip(*picked, strict=True)]
     norm = math.hypot(*total)
@@ -163,7 +237,7 @@ def _bare(words: list[str]) -> bool:
 
 def match(text: str) -> Skill | None:
     """The skill an instruction names, None when it needs the agent."""
-    words = _words(text)
+    words = _numbers(_words(text))
     if not words or _bare(words):
         return None
     phrase = " ".join(words)
@@ -249,6 +323,141 @@ def _turned(tool: PoseDescription, target: list[float]) -> GraspOrientation:
         ),
         jaw_yaw_radians=(tool.orientation.jaw_yaw_radians + turn) % math.tau,
     )
+
+
+JOG_PITCHES = (
+    0,
+    10,
+    -10,
+    20,
+    -20,
+    30,
+    -30,
+    45,
+    -45,
+    60,
+    -60,
+    90,
+    -90,
+    135,
+    -135,
+    180,
+    -180,
+)
+JOG_FRACTIONS = (0.9, 0.8, 0.7, 0.6, 0.5, 0.4, 0.3, 0.2, 0.1)
+
+
+def _pitched(
+    base: GraspOrientation, target: list[float], degrees: float
+) -> GraspOrientation:
+    x, y, z = base.approach.root
+    flat = math.hypot(x, y)
+    if flat > 1e-3:
+        hx, hy = x / flat, y / flat
+    else:
+        outward = math.atan2(target[1], target[0])
+        hx, hy = math.cos(outward), math.sin(outward)
+    pitch = max(
+        -math.pi / 2, min(math.pi / 2, math.atan2(z, flat) + math.radians(degrees))
+    )
+    return GraspOrientation(
+        approach=ApproachDirection(
+            [math.cos(pitch) * hx, math.cos(pitch) * hy, math.sin(pitch)]
+        ),
+        jaw_yaw_radians=base.jaw_yaw_radians,
+    )
+
+
+async def _jog_pose(
+    station: StationClient, tool: PoseDescription, delta: tuple[float, float, float]
+) -> tuple[float, GraspOrientation, str]:
+    """Fraction of the jog to run and the orientation nearest the current one that reaches it."""
+    solver = reach.Reacher(station, None, "jog")
+    for fractions in ((1.0,), JOG_FRACTIONS):
+        poses = []
+        for fraction in fractions:
+            target = [
+                a + fraction * b for a, b in zip(tool.position, delta, strict=True)
+            ]
+            base = _turned(tool, target)
+            seen: list[list[float]] = []
+            for pitch in JOG_PITCHES:
+                orientation = _pitched(base, target, pitch)
+                approach = list(orientation.approach.root)
+                if any(math.dist(approach, other) < 1e-3 for other in seen):
+                    continue
+                seen.append(approach)
+                poses.append((fraction, pitch, target, orientation))
+        projections = await solver._preview(
+            [(target, orientation) for _, _, target, orientation in poses]
+        )
+        options: list[list[float]] = []
+        for (fraction, pitch, target, orientation), projection in zip(
+            poses, projections, strict=True
+        ):
+            if reach._within(projection):
+                return fraction, orientation, _jog_note(fraction, pitch, 0.0)
+            outward = math.atan2(target[1], target[0])
+            yaws = [
+                reach._pick_yaw(projection, orientation.jaw_yaw_radians)
+                if projection is not None
+                else None
+            ] + [outward + turn * math.pi / 2 for turn in (0, 2, 1, 3)]
+            kept: list[float] = []
+            for yaw in yaws:
+                if yaw is None:
+                    continue
+                yaw %= math.tau
+                if all(reach._circular(yaw, other) > math.radians(1) for other in kept):
+                    kept.append(yaw)
+            options.append(kept)
+        for attempt in range(5):
+            retries = [
+                (pose, yaws[attempt])
+                for pose, yaws in zip(poses, options, strict=True)
+                if attempt < len(yaws)
+            ]
+            if not retries:
+                break
+            second = await solver._preview(
+                [
+                    (
+                        target,
+                        GraspOrientation(
+                            approach=orientation.approach, jaw_yaw_radians=yaw
+                        ),
+                    )
+                    for (_, _, target, orientation), yaw in retries
+                ]
+            )
+            for ((fraction, pitch, _, orientation), yaw), projection in zip(
+                retries, second, strict=True
+            ):
+                if reach._within(projection):
+                    turn = math.degrees(
+                        (yaw - orientation.jaw_yaw_radians + math.pi) % math.tau
+                        - math.pi
+                    )
+                    return (
+                        fraction,
+                        GraspOrientation(
+                            approach=orientation.approach, jaw_yaw_radians=yaw
+                        ),
+                        _jog_note(fraction, pitch, turn),
+                    )
+    return 0.0, _turned(tool, list(tool.position)), "no part of that jog is reachable"
+
+
+def _jog_note(fraction: float, pitch: float, turn: float) -> str:
+    changes = []
+    if pitch:
+        changes.append(f"tilted the jaws {pitch:+.0f} deg")
+    if abs(turn) >= 1:
+        changes.append(f"turned the jaw yaw {turn:+.0f} deg")
+    notes = [", ".join(changes) + " to reach it"] if changes else []
+    if fraction < 1:
+        notes.append(f"only {fraction:.0%} of the jog is reachable")
+    return "; ".join(notes)
 
 
 def _rotate(quaternion: list[float], vector: tuple[float, float, float]) -> list[float]:
@@ -357,13 +566,29 @@ async def run(skill: Skill, station: StationClient, lease: Lease) -> bool:
                 )
             result = await arm.move_to_joints(joints, max_joint_speed=speed)
     elif skill.name == "jog":
+        global _last_jog_mm
         tool = (await station.arm(ARM).state()).tool
         if tool is None:
             raise RuntimeError("the arm has no tool pose, is it enabled?")
-        target = [a + b for a, b in zip(tool.position, skill.delta, strict=True)]
-        result = await arm.move_to_pose(
-            target, _turned(tool, target), max_joint_speed=speed
+        _last_jog_mm = math.hypot(*skill.delta) * 1000
+        start = list(tool.position)
+        fraction, orientation, note = await _jog_pose(station, tool, skill.delta)
+        target = [a + fraction * b for a, b in zip(start, skill.delta, strict=True)]
+        if note:
+            print(f"  {note}", flush=True)
+        result = (
+            await arm.move_to_pose(target, orientation, max_joint_speed=speed)
+            if fraction > 0
+            else None
         )
+        after = (await station.arm(ARM).state()).tool
+        if after is not None:
+            moved = [(b - a) * 1000 for a, b in zip(start, after.position, strict=True)]
+            print(
+                f"  moved ({moved[0]:+.0f}, {moved[1]:+.0f}, {moved[2]:+.0f}) mm, "
+                f"{math.hypot(*moved):.1f} of {_last_jog_mm:.1f} mm asked",
+                flush=True,
+            )
     else:
         result = None
     state = await station.arm(ARM).state()
