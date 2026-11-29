@@ -49,6 +49,7 @@ class Agent(ABC):
     model = DEFAULT_MODEL
     cameras: tuple[str, ...] = ()
     remember = False
+    task = ""  # used when neither --task nor the scenario gives one
 
     def __init__(self, context: Context) -> None:
         self.context = context

@@ -29,7 +29,7 @@ from pathlib import Path
 
 from google.genai import types
 
-from hackathon import kb
+from hackathon import kb, skills
 from hackathon.agent import Context
 from hackathon.agents.dish_shiny.dish_rack import (
     DEFAULTS,
@@ -81,6 +81,7 @@ class RackDucanh(Teach):
     """Scene graph decides, teach acts and learns, a fresh look after every move."""
 
     model = "gemini-4-hydrogen"
+    task = "rack"
 
     def __init__(self, context: Context) -> None:
         super().__init__(context)
@@ -119,7 +120,15 @@ class RackDucanh(Teach):
         while watching or self._steps < last:
             self._steps += 1
             step = self._steps
-            frame = await self._look(graph, step)
+            try:
+                frame = await self._look(graph, step)
+            except Exception as error:
+                if not watching:
+                    raise
+                print(f"step {step}: look failed ({error}), again in"
+                      f" {SCAN_INTERVAL_SECONDS:.0f} s", flush=True)
+                await asyncio.sleep(SCAN_INTERVAL_SECONDS)
+                continue
             move = graph.next_move(
                 self._reach if self._scripted else self._reach_anything
             )
@@ -154,10 +163,15 @@ class RackDucanh(Teach):
                 continue
             item, place = move
             print(f"step {step}: {item} -> {place.name}", flush=True)
-            if self._scripted:
-                outcome = await self._act(graph, hand, item, place)
-            else:
-                outcome = await self._act_taught(graph, item, place)
+            try:
+                if self._scripted:
+                    outcome = await self._act(graph, hand, item, place)
+                else:
+                    outcome = await self._act_taught(graph, item, place)
+            except Exception as error:
+                if not watching:
+                    raise
+                outcome = f"error: {error}"
             if outcome == "ok":
                 graph.placed(item.id, place, upright=item.kind == "dish")
             else:
@@ -166,7 +180,12 @@ class RackDucanh(Teach):
                     await recover(context.station, hand, ARM, stuck=True)
                 await hand.set_gripper(0.8)
             print(f"  {outcome}", flush=True)
-            await self._home(hand)
+            try:
+                await self._home(hand)
+            except Exception as error:
+                if not watching:
+                    raise
+                print(f"  cannot get home ({error}), looking again", flush=True)
             entry |= {
                 "outcome": outcome,
                 "attempts": graph.items[item.id].attempts,
@@ -351,13 +370,18 @@ class RackDucanh(Teach):
             return "effort_limit"
 
     async def _home(self, hand: object) -> None:
-        rehomed = await hand.rehome()
-        if rehomed.completed:
-            return
-        await recover(self.context.station, hand, ARM, stuck=True)
+        """Rehome, then the recorded reset pose: camera top-down with its image upright."""
         rehomed = await hand.rehome()
         if not rehomed.completed:
-            raise RuntimeError(f"cannot get home: {rehomed.detail}")
+            await recover(self.context.station, hand, ARM, stuck=True)
+            rehomed = await hand.rehome()
+            if not rehomed.completed:
+                raise RuntimeError(f"cannot get home: {rehomed.detail}")
+        reset = skills.match("reset")
+        if reset is None or not await skills.run(
+            reset, self.context.station, self.context.lease
+        ):
+            print("  reset to the camera-upright pose did not complete", flush=True)
 
     def _truth_graph(self) -> SceneGraph | None:
         """The simulator's ground truth as a graph, for the record only."""

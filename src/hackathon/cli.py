@@ -342,7 +342,11 @@ def run_solve(
 
     refresh_models()
     scenario = scenarios.load(str(info["scenario"])) if info["mode"] == "sim" else None
-    task = task or (str(scenario.meta.get("instructions", "")) if scenario else "")
+    task = (
+        task
+        or (str(scenario.meta.get("instructions", "")) if scenario else "")
+        or agent.load(name).task
+    )
     if interactive:
         agent.run(name, info, scenario, task, model, args, interactive=True)
         return 0
