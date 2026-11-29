@@ -93,9 +93,16 @@ def _joint(words: list[str]) -> Skill | None:
             size = joints["amounts"][word]
         elif word not in joints["words"]:
             return None
+    if sum(word in joints["directions"] for word in words) > 1:
+        return None
+    if index is None and any(word in joints["roll_verbs"] for word in words):
+        if any(word in joints["effector"] for word in words):
+            index = 3 if any(word in ("up", "down") for word in words) else 4
+        elif any(word in ("left", "right") for word in words):
+            index = 0
     if index is None or not 0 <= index <= 4:
         return None
-    degrees = joints["default_degrees"] if size is None else size
+    degrees = joints["default_degrees"][index] if size is None else size
     return Skill("joint", value=math.radians(sign * degrees), joint=index)
 
 
@@ -130,16 +137,39 @@ def _jog(words: list[str]) -> Skill | None:
     return Skill("jog", (total[0] * meters, total[1] * meters, total[2] * meters))
 
 
+def _attitude(words: list[str]) -> Skill | None:
+    table = knowledge()["attitude"]
+    found: str | None = None
+    for word in words:
+        if word in table["targets"]:
+            target = table["targets"][word]
+            if found not in (None, target):
+                return None
+            found = target
+        elif word not in table["words"]:
+            return None
+    return None if found is None else Skill(found)
+
+
+def _bare(words: list[str]) -> bool:
+    """A lone direction with no amount, which names a target for reach instead of a jog."""
+    jog = knowledge()["jog"]
+    if any(word in jog["small"] for word in words):
+        return False
+    found = [word for word in words if word not in jog["verbs"]]
+    return len(found) == 1 and found[0] in knowledge()["reach"]["bare"]
+
+
 def match(text: str) -> Skill | None:
     """The skill an instruction names, None when it needs the agent."""
     words = _words(text)
-    if not words:
+    if not words or _bare(words):
         return None
     phrase = " ".join(words)
     for skill in knowledge()["skills"]:
         if phrase in skill["phrases"]:
             return Skill(skill["name"])
-    return _gripper(words) or _joint(words) or _jog(words)
+    return _attitude(words) or _gripper(words) or _joint(words) or _jog(words)
 
 
 def _reset_orientation(x: float, y: float, yaw: float) -> GraspOrientation:
@@ -220,6 +250,54 @@ def _turned(tool: PoseDescription, target: list[float]) -> GraspOrientation:
     )
 
 
+def _rotate(quaternion: list[float], vector: tuple[float, float, float]) -> list[float]:
+    x, y, z, w = quaternion
+    vx, vy, vz = vector
+    tx = 2 * (y * vz - z * vy)
+    ty = 2 * (z * vx - x * vz)
+    tz = 2 * (x * vy - y * vx)
+    return [
+        vx + w * tx + (y * tz - z * ty),
+        vy + w * ty + (z * tx - x * tz),
+        vz + w * tz + (x * ty - y * tx),
+    ]
+
+
+def _flat(vector: list[float], axis: list[float]) -> list[float]:
+    along = sum(a * b for a, b in zip(vector, axis, strict=True))
+    flat = [a - along * b for a, b in zip(vector, axis, strict=True)]
+    norm = math.hypot(*flat)
+    return [value / norm for value in flat] if norm > 1e-6 else flat
+
+
+def _upright_roll(tool: PoseDescription, joints: list[float]) -> float:
+    """Wrist roll that turns the wrist camera's image upright, world up at the top."""
+    approach = _rotate(tool.quaternion, (0.0, 0.0, 1.0))
+    camera_up = _rotate(tool.quaternion, (0.0, 1.0, 0.0))
+    if abs(approach[2]) > 0.95:
+        outward = math.atan2(tool.position[1], tool.position[0])
+        reference = [math.cos(outward), math.sin(outward), 0.0]
+    else:
+        reference = [0.0, 0.0, 1.0]
+    have, want = _flat(camera_up, approach), _flat(reference, approach)
+    cross = [
+        have[1] * want[2] - have[2] * want[1],
+        have[2] * want[0] - have[0] * want[2],
+        have[0] * want[1] - have[1] * want[0],
+    ]
+    turn = math.atan2(
+        sum(a * b for a, b in zip(approach, cross, strict=True)),
+        sum(a * b for a, b in zip(have, want, strict=True)),
+    )
+    return (joints[4] - turn + math.pi) % math.tau - math.pi
+
+
+def _level_flex(tool: PoseDescription, joints: list[float]) -> float:
+    """Wrist flex that points the jaws horizontally, the pitch it removes."""
+    approach = _rotate(tool.quaternion, (0.0, 0.0, 1.0))
+    return joints[3] + math.asin(max(-1.0, min(1.0, approach[2])))
+
+
 def _millimeters(position: list[float]) -> str:
     return "(" + ", ".join(f"{value * 1000:.0f}" for value in position) + ") mm"
 
@@ -234,6 +312,16 @@ async def run(skill: Skill, station: StationClient, lease: Lease) -> bool:
         position, orientation = await reset_pose(station)
         target = position
         result = await arm.move_to_pose(position, orientation, max_joint_speed=speed)
+    elif skill.name in ("upright", "level"):
+        state = await station.arm(ARM).state()
+        if state.tool is None:
+            raise RuntimeError("the arm has no tool pose, is it enabled?")
+        joints = list(state.commanded_joints or state.measured_joints)
+        if skill.name == "upright":
+            joints[4] = _upright_roll(state.tool, joints)
+        else:
+            joints[3] = _level_flex(state.tool, joints)
+        result = await arm.move_to_joints(joints, max_joint_speed=speed)
     elif skill.name == "learned":
         result = await arm.move_to_joints(list(skill.joints), max_joint_speed=speed)
     elif skill.name == "rehome":
@@ -241,7 +329,8 @@ async def run(skill: Skill, station: StationClient, lease: Lease) -> bool:
     elif skill.name == "gripper":
         result = await arm.set_gripper(skill.value)
     elif skill.name == "joint":
-        joints = list((await station.arm(ARM).state()).measured_joints)
+        state = await station.arm(ARM).state()
+        joints = list(state.commanded_joints or state.measured_joints)
         joints[skill.joint] += skill.value
         result = await arm.move_to_joints(joints, max_joint_speed=speed)
     elif skill.name == "jog":
@@ -282,7 +371,7 @@ async def run(skill: Skill, station: StationClient, lease: Lease) -> bool:
 
 
 def learned_path() -> Path:
-    return reach.table_path().with_name("learned.json")
+    return reach.table_path().with_name("learned-2.json")
 
 
 def _learned() -> dict[str, dict[str, dict]]:
@@ -300,10 +389,12 @@ def phrase(text: str) -> str:
     return " ".join(_words(text))
 
 
-_last: tuple[str, str] | None = None
+_last: tuple[str, str | None, str | None] | None = None
 
 
-def learn(key: str, text: str, joints: list[float], source: str) -> None:
+def learn(
+    key: str, text: str, joints: list[float], source: str, table: str | None = None
+) -> None:
     """Remember the joint target a line resolved to, for this arm."""
     global _last
     data = _learned()
@@ -311,31 +402,40 @@ def learn(key: str, text: str, joints: list[float], source: str) -> None:
         "joints": joints,
         "source": source,
         "at": time.strftime("%Y-%m-%d %H:%M"),
+        "table": table,
     }
     _store(data)
-    _last = (key, phrase(text))
+    _last = (key, phrase(text), table)
     print(f'learned "{phrase(text)}" for the {key} arm, `forget` drops it', flush=True)
 
 
 def forget(key: str, words: list[str]) -> None:
-    """Drop one learned line, the last one used when none is named, or all of them."""
+    """Drop one learned line and its lookup table answer: the last one used, a named one, or all."""
     global _last
     data = _learned()
     entries = data.get(key, {})
     name = " ".join(words)
+    tables: list[str] = []
     if name == "all":
         dropped = sorted(entries)
         entries.clear()
-    elif name:
-        dropped = [name] if entries.pop(name, None) is not None else []
-    elif _last is not None and _last[0] == key and entries.pop(_last[1], None):
-        dropped = [_last[1]]
+        tables = reach.forget(label=key)
     else:
-        dropped = []
+        if not name and _last is not None and _last[0] == key:
+            name = _last[1] or ""
+            tables = reach.forget([_last[2]]) if _last[2] else []
+        entry = entries.pop(name, None) if name else None
+        dropped = [name] if entry is not None else []
+        if entry is not None and entry.get("table"):
+            tables += reach.forget([entry["table"]])
     _store(data)
     _last = None
-    if dropped:
-        print(f"forgot {', '.join(dropped)} ({key} arm)", flush=True)
+    if dropped or tables:
+        lines = ", ".join(f'"{line}"' for line in dropped) or "no learned line"
+        print(
+            f"forgot {lines} and {len(tables)} lookup table answer(s) ({key} arm)",
+            flush=True,
+        )
     else:
         known = ", ".join(f'"{line}"' for line in sorted(entries)) or "nothing"
         print(f"nothing to forget, learned for the {key} arm: {known}", flush=True)
@@ -374,7 +474,12 @@ def _reach_goal(words: list[str]) -> tuple[dict, bool] | None:
         elif word not in table["words"]:
             return None
     if extreme is not None and intense:
-        return {"look": "down", "extreme": extreme}, True
+        orientation = "down" if look else table["natural"][extreme]
+        return {"look": orientation, "extreme": extreme}, True
+    if extreme is not None and _bare(words):
+        bare = table["bare_goals"][extreme]
+        goal = {"look": table["natural"][extreme], "extreme": extreme, **bare}
+        return goal, not bare.get("here")
     if extreme is None and look:
         return {"look": "down"}, False
     return None
@@ -389,6 +494,9 @@ async def perform(
 ) -> bool:
     """Run a line through learned targets, skills, reach, then the agent. True when the agent ran."""
     global _last
+    if task.lstrip().startswith("/"):
+        await solve(task)
+        return True
     words = _words(task)
     if words and words[0] in ("forget", "unlearn"):
         forget(key, words[1:])
@@ -396,10 +504,11 @@ async def perform(
     learned = _learned().get(key, {}).get(phrase(task))
     if learned is not None:
         print(
-            f"[1 cache] learned from {learned['source']} at {learned['at']}",
+            f'[1 cache] "{phrase(task)}" learned from {learned["source"]} at '
+            f"{learned['at']}, `forget` drops it",
             flush=True,
         )
-        _last = (key, phrase(task))
+        _last = (key, phrase(task), learned.get("table"))
         await run(Skill("learned", joints=tuple(learned["joints"])), station, lease)
         return False
     skill = match(task)
@@ -413,6 +522,15 @@ async def perform(
     parsed = _reach_goal(words)
     if parsed is not None:
         goal, named = parsed
+        here = goal.pop("here", [])
+        if here:
+            tool = (await station.arm(ARM).state()).tool
+            if tool is None:
+                raise RuntimeError("the arm has no tool pose, is it enabled?")
+            for axis in here:
+                goal[f"{axis}_mm"] = tool.position["xyz".index(axis)] * 1000
+            if goal["extreme"] == "lowest":
+                goal["floor_mm"] = min(50.0, tool.position[2] * 1000)
         reacher = reach.Reacher(station, lease, key)
         ok, summary = await reacher.reach(goal)
         tool = summary.get("achieved", {}).get("position_mm")
@@ -427,8 +545,11 @@ async def perform(
             f"{where} {summary.get('reason', '')}".rstrip(),
             flush=True,
         )
+        if ok and reacher.last_key is not None:
+            print(f"  lookup table key {reacher.last_key}", flush=True)
+            _last = (key, None, reacher.last_key)
         if ok and named and reacher.last is not None:
-            learn(key, task, list(reacher.last.joints), "reach")
+            learn(key, task, list(reacher.last.joints), "reach", reacher.last_key)
         if ok or summary.get("status") != "unreachable":
             return False
         print("[3 gemini] reach found nothing, asking Gemini", flush=True)

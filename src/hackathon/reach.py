@@ -25,7 +25,7 @@ from hebbian_rua.client.station_client import Lease, StationClient
 
 from hackathon.rehearse import ARM
 
-RANGES = {"x": (0.04, 0.42), "y": (-0.30, 0.30), "z": (0.0, 0.48)}
+RANGES = {"x": (0.03, 0.42), "y": (-0.30, 0.30), "z": (0.05, 0.60)}
 GRID = {"x": 7, "y": 5, "z": 7}
 SAMPLES = 12
 REFINE_SAMPLES = 8
@@ -55,8 +55,10 @@ SPEC = RobotToolSpec(
         "solver pushes that coordinate as far as the arm reaches (leave it out) and "
         "searches the other omitted ones. Without extreme, omitted coordinates keep the "
         "tool's current value. look down points the jaws straight down, tilt_deg leans "
-        "them outward from the base, keep holds the current orientation. Omit "
+        "them outward from the base, up points them at the ceiling, out points them "
+        "horizontally away from the base, keep holds the current orientation. Omit "
         "jaw_yaw_deg to let the solver pick a reachable yaw near the current one. "
+        "floor_mm is the lowest tool height the search may use. "
         'Example: as high as possible looking straight down is {"look": "down", '
         '"extreme": "highest"}; straight down 50 mm above (250, 0) is {"look": '
         '"down", "x_mm": 250, "y_mm": 0, "z_mm": 50}.'
@@ -64,13 +66,14 @@ SPEC = RobotToolSpec(
     parameters_schema={
         "type": "object",
         "properties": {
-            "look": {"type": "string", "enum": ["down", "keep"]},
+            "look": {"type": "string", "enum": ["down", "up", "out", "keep"]},
             "extreme": {"type": "string", "enum": list(EXTREMES)},
             "x_mm": {"type": "number"},
             "y_mm": {"type": "number"},
             "z_mm": {"type": "number"},
             "tilt_deg": {"type": "number"},
             "jaw_yaw_deg": {"type": "number"},
+            "floor_mm": {"type": "number"},
         },
         "required": ["look"],
         "additionalProperties": False,
@@ -80,7 +83,24 @@ SPEC = RobotToolSpec(
 
 def table_path() -> Path:
     base = os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache"
-    return Path(base) / "hackathon" / "reach.json"
+    return Path(base) / "hackathon" / "reach-3.json"
+
+
+def forget(keys: list[str] | None = None, label: str | None = None) -> list[str]:
+    """Drop lookup table entries by key, or every entry of one arm label."""
+    path = table_path()
+    table = json.loads(path.read_text()) if path.is_file() else {}
+    doomed = [
+        key
+        for key in table
+        if (keys is not None and key in keys)
+        or (label is not None and json.loads(key)[0] == label)
+    ]
+    for key in doomed:
+        del table[key]
+    if doomed:
+        path.write_text(json.dumps(table, indent=1))
+    return doomed
 
 
 @dataclass(frozen=True)
@@ -90,6 +110,7 @@ class Goal:
     extreme: str | None = None
     tilt: float = 0.0
     yaw: float | None = None
+    floor: float | None = None
 
     @classmethod
     def parse(cls, arguments: dict) -> "Goal":
@@ -97,8 +118,8 @@ class Goal:
         if unknown:
             raise ValueError(f"unknown arguments {sorted(unknown)}")
         look = arguments.get("look", "down")
-        if look not in ("down", "keep"):
-            raise ValueError("look is down or keep")
+        if look not in ("down", "up", "out", "keep"):
+            raise ValueError("look is down, up, out or keep")
         extreme = arguments.get("extreme")
         if extreme is not None and extreme not in EXTREMES:
             raise ValueError(f"extreme is one of {list(EXTREMES)}")
@@ -116,6 +137,9 @@ class Goal:
             extreme,
             float(arguments.get("tilt_deg") or 0.0),
             None if yaw is None else math.radians(float(yaw)) % math.tau,
+            None
+            if arguments.get("floor_mm") is None
+            else float(arguments["floor_mm"]) / 1000,
         )
 
     def key(self, label: str) -> str:
@@ -127,6 +151,7 @@ class Goal:
                 [(axis, round(value * 1000)) for axis, value in self.fixed],
                 round(self.tilt, 1),
                 None if self.yaw is None else round(math.degrees(self.yaw), 1),
+                None if self.floor is None else round(self.floor * 1000),
             ]
         )
 
@@ -155,6 +180,13 @@ def _down(position: list[float], tilt: float, yaw: float) -> GraspOrientation:
     return GraspOrientation(
         approach=ApproachDirection(approach), jaw_yaw_radians=yaw % math.tau
     )
+
+
+def _span(goal: "Goal", axis: str) -> tuple[float, float]:
+    low, high = RANGES[axis]
+    if axis == "z" and goal.floor is not None:
+        low = goal.floor
+    return low, high
 
 
 def _circular(a: float, b: float) -> float:
@@ -202,6 +234,7 @@ class Reacher:
         )
         self._warm: asyncio.Task | None = None
         self.last: Solution | None = None
+        self.last_key: str | None = None
 
     def prewarm(self) -> None:
         """Solve the overview goal in the background so its first reach is instant."""
@@ -234,6 +267,17 @@ class Reacher:
     ) -> GraspOrientation | QuaternionOrientation:
         if goal.look == "keep":
             return QuaternionOrientation(quaternion=quaternion)
+        if goal.look == "up":
+            return GraspOrientation(
+                approach=ApproachDirection([0.0, 0.0, 1.0]),
+                jaw_yaw_radians=yaw % math.tau,
+            )
+        if goal.look == "out":
+            outward = math.atan2(position[1], position[0])
+            return GraspOrientation(
+                approach=ApproachDirection([math.cos(outward), math.sin(outward), 0.0]),
+                jaw_yaw_radians=yaw % math.tau,
+            )
         return _down(position, goal.tilt, yaw)
 
     async def _reachable(
@@ -253,7 +297,7 @@ class Reacher:
         answers: list[float | None] = [
             yaw if _within(projection) else None for projection in projections
         ]
-        if goal.look != "down" or goal.yaw is not None:
+        if goal.look == "keep" or goal.yaw is not None:
             return answers
         alternatives: dict[int, list[float]] = {}
         for i, projection in enumerate(projections):
@@ -308,14 +352,16 @@ class Reacher:
             [fixed[other]]
             if other in fixed
             else [
-                RANGES[other][0]
-                + (RANGES[other][1] - RANGES[other][0]) * step / (GRID[other] - 1)
+                _span(goal, other)[0]
+                + (_span(goal, other)[1] - _span(goal, other)[0])
+                * step
+                / (GRID[other] - 1)
                 for step in range(GRID[other])
             ]
             for other in AXES
             if other != axis
         ]
-        low, high = RANGES[axis]
+        low, high = _span(goal, axis)
         spacing = (high - low) / (SAMPLES - 1)
         values = [low + spacing * step for step in range(SAMPLES)]
         if sign < 0:
@@ -397,6 +443,27 @@ class Reacher:
                     self._previews,
                 )
         candidates = await self._search(goal, current, yaw, list(tool.quaternion))
+        fixed = dict(goal.fixed)
+        if not candidates and goal.extreme is None and "z" not in fixed:
+            low, high = _span(goal, "z")
+            x, y = fixed.get("x", current[0]), fixed.get("y", current[1])
+            column = [
+                [x, y, low + (high - low) * step / (2 * SAMPLES)]
+                for step in range(2 * SAMPLES + 1)
+            ]
+            answers = await self._reachable(goal, column, yaw, list(tool.quaternion))
+            candidates = [
+                (point, answer)
+                for point, answer in sorted(
+                    zip(column, answers, strict=True),
+                    key=lambda pair: abs(pair[0][2] - current[2]),
+                )
+                if answer is not None
+            ]
+            if not candidates and goal.look != "keep" and not fixed:
+                return await self.solve(
+                    Goal(goal.look, (), "highest", goal.tilt, goal.yaw, goal.floor)
+                )
         for position, chosen in candidates[:5]:
             orientation = self._orientation(
                 goal, position, chosen, list(tool.quaternion)
@@ -405,8 +472,10 @@ class Reacher:
             if not _within(projection):
                 continue
             if goal.extreme is not None:
-                self._table[key] = {"position": position, "yaw": chosen}
                 path = table_path()
+                if path.is_file():
+                    self._table = {**json.loads(path.read_text()), **self._table}
+                self._table[key] = {"position": position, "yaw": chosen}
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.write_text(json.dumps(self._table, indent=1))
             return Solution(
@@ -431,10 +500,12 @@ class Reacher:
         except (TypeError, ValueError) as error:
             return False, {"status": "invalid", "reason": str(error)}
         self.last = None
+        self.last_key = None
         solution = await self.solve(goal)
         if isinstance(solution, str):
             return False, {"status": "unreachable", "reason": solution}
         self.last = solution
+        self.last_key = goal.key(self._label) if goal.extreme is not None else None
         summary = {
             "solved_by": solution.how,
             "solve_ms": round(solution.milliseconds),

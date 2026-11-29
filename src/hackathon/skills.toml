@@ -6,6 +6,7 @@ speed = 0.8
 [jog]
 verbs = ["go", "move", "jog", "step", "nudge", "shift", "a", "and", "then", "the", "arm", "gripper", "tool", "please", "by"]
 default_mm = 30
+small = ["jog", "step", "nudge", "shift"]
 units = { mm = 1, millimeter = 1, millimeters = 1, cm = 10, centimeter = 10, centimeters = 10, m = 1000, meter = 1000, meters = 1000 }
 amounts = { bit = 10, little = 10, slightly = 10, tiny = 5, lot = 80, far = 80, more = 30 }
 
@@ -37,11 +38,17 @@ words = ["gripper", "jaws", "jaw", "claw", "the", "a", "go", "please", "to", "up
 amounts = { half = 0.5, halfway = 0.5, bit = 0.3, little = 0.3, slightly = 0.3, fully = 1.0, wide = 1.0 }
 
 [joints]
-default_degrees = 10
-words = ["move", "turn", "rotate", "bend", "joint", "the", "a", "by", "go", "please", "deg", "degree", "degrees", "and"]
-names = { base = 0, pan = 0, waist = 0, shoulder = 1, elbow = 2, forearm = 2, wrist = 3, flex = 3, pitch = 3, roll = 4, twist = 4 }
+default_degrees = [30, 10, 10, 10, 30]
+words = ["move", "turn", "rotate", "spin", "bend", "joint", "the", "a", "by", "go", "please", "deg", "degree", "degrees", "and", "gripper", "end", "effector", "hand", "tool", "jaws", "claw", "camera", "it", "its"]
+roll_verbs = ["rotate", "spin", "turn"]
+effector = ["gripper", "effector", "hand", "tool", "jaws", "claw", "camera"]
+names = { base = 0, pan = 0, waist = 0, shoulder = 1, elbow = 2, forearm = 2, wrist = 3, flex = 3, pitch = 3, tilt = 3, nod = 3, roll = 4, twist = 4 }
 amounts = { bit = 5, little = 5, slightly = 5, lot = 30 }
 directions = { up = -1, raise = -1, down = 1, lower = 1, left = -1, right = 1, plus = 1, minus = -1, clockwise = 1, counterclockwise = -1 }
+
+[attitude]
+words = ["turn", "make", "get", "set", "put", "rotate", "roll", "the", "a", "gripper", "end", "effector", "hand", "tool", "jaws", "claw", "camera", "view", "image", "wrist", "it", "its", "so", "is", "be", "please", "to", "out", "up", "again", "back"]
+targets = { upright = "upright", straighten = "upright", unrotate = "upright", unroll = "upright", level = "level", horizontal = "level", flat = "level", flatten = "level" }
 
 [reset]
 y = 0.0
@@ -68,7 +75,22 @@ phrases = ["where", "where are you", "pose", "position", "status"]
 words = ["move", "go", "get", "the", "arm", "tool", "gripper", "camera", "as", "and", "then", "please", "to", "possible", "can", "you", "a", "it", "position", "pose", "way", "with", "while", "be", "is", "your", "yourself", "at", "point", "reach", "stretch", "extend", "straight"]
 intense = ["fully", "max", "maximum", "maximally", "possible", "far", "all", "most", "extreme", "completely", "entirely"]
 look = ["look", "looking", "aim", "aiming", "face", "facing", "pointing", "view", "see"]
+bare = ["up", "upward", "upwards", "down", "downward", "downwards", "forward", "forwards", "ahead", "back", "backward", "backwards"]
 superlatives = { highest = "highest", top = "highest", lowest = "lowest", bottom = "lowest", farthest = "", furthest = "", farther = "", further = "" }
+
+[reach.natural]
+highest = "up"
+lowest = "down"
+farthest_forward = "out"
+nearest_back = "down"
+farthest_left = "out"
+farthest_right = "out"
+
+[reach.bare_goals]
+highest = {}
+lowest = { here = ["x", "y"], look = "keep" }
+farthest_forward = {}
+nearest_back = { here = ["y", "z"], look = "keep" }
 
 [reach.directions]
 up = "highest"
@@ -78,6 +100,8 @@ upward = "highest"
 upwards = "highest"
 high = "highest"
 down = "lowest"
+downward = "lowest"
+downwards = "lowest"
 low = "lowest"
 forward = "farthest_forward"
 forwards = "farthest_forward"
