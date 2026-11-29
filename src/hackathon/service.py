@@ -255,6 +255,18 @@ def without_scenario(arguments: list[str]) -> list[str]:
 
 def switch_scenario(name: str) -> int:
     arguments = [*without_scenario(saved_arguments()), "--scenario", name]
+    # Drop sticky place-hold welds so a restarted scene does not boot jammed
+    # against the table (enable then fails with Effort limit).
+    with contextlib.suppress(Exception):
+        from hackathon.agents.place.sim_hold import stop_hold
+
+        stop_hold()
+    for leftover in (
+        run_directory() / "place_hold.json",
+        run_directory() / "place_teleport.json",
+    ):
+        with contextlib.suppress(OSError):
+            leftover.unlink(missing_ok=True)
     if running_pid() is None:
         return start(arguments)
     return restart(arguments)

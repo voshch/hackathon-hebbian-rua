@@ -1,0 +1,70 @@
+{
+  "name": "knife",
+  "look": {
+    "description": "A silver-grey metal blade with a brown rectangular handle, positioned above a black two-compartment cutlery tray on a tan table."
+  },
+  "tasks": {
+    "drop_cutlery": {
+      "task": "drop cutlery",
+      "mode": "guided",
+      "grab": "the wide metal blade",
+      "where": "near the middle of the blade",
+      "approach": "from directly above, jaws aligned across the width of the blade, lowering straight down over the tray compartment",
+      "grip": "hold closed at 0.11 while positioning, then open to 0.36 to release",
+      "checklist": [
+        "Position 29 mm above the release point (203 mm above the table) with gripper at 0.11.",
+        "Descend to 0 mm above the release point (174 mm above the table) while keeping gripper at 0.11.",
+        "Open gripper to 0.36 to drop the knife into the tray.",
+        "Lift clear of the tray."
+      ],
+      "pitfalls": [
+        "Opening the gripper before descending to 174 mm above the table can cause the knife to miss the tray.",
+        "Lateral offset (such as 27 mm beside the target) can cause the knife to hit the tray divider."
+      ],
+      "poses": [
+        {
+          "above_grasp_mm": 28.8,
+          "beside_grasp_mm": 27.1,
+          "above_table_mm": 202.7,
+          "gripper": 0.11
+        },
+        {
+          "above_grasp_mm": -1.2,
+          "beside_grasp_mm": 27.1,
+          "above_table_mm": 172.7,
+          "gripper": 0.11
+        },
+        {
+          "above_grasp_mm": -0.2,
+          "beside_grasp_mm": 14.0,
+          "above_table_mm": 173.7,
+          "gripper": 0.11
+        },
+        {
+          "above_grasp_mm": 0.0,
+          "beside_grasp_mm": 0.0,
+          "above_table_mm": 173.9,
+          "gripper": 0.36
+        }
+      ],
+      "lines": [
+        "move up all the way",
+        "move right",
+        "move down",
+        "move in",
+        "open"
+      ],
+      "replay": [],
+      "grips": [],
+      "source": "place_only",
+      "recorded": "2026-11-29T07:39:12",
+      "kept": 1
+    }
+  },
+  "notes": [],
+  "pick": [],
+  "place": {},
+  "contacts": [],
+  "default_contact": "",
+  "height_mm": null
+}

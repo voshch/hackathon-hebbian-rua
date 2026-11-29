@@ -75,6 +75,25 @@ class Teach(Simple):
         }
         print("teach: /help lists the commands", flush=True)
 
+    async def _scene(self) -> dict[str, object]:
+        """Teach must not run dish-rack observe poses (over_tray etc.).
+
+        Those joints slam a held utensil into the table and trip effort limits.
+        """
+        print(
+            "teach: scene_graph skipped (dish-rack camera tour disabled while teaching)",
+            flush=True,
+        )
+        return {
+            "graph": (
+                "scene_graph is disabled in teach; it would move to dish-rack "
+                "poses. Use the live cameras and action_sequence / reach instead."
+            ),
+            "facts": [],
+            "next_move": None,
+            "skipped": True,
+        }
+
     async def solve(self, task: str) -> None:
         if task.startswith("/"):
             word, _, rest = task[1:].partition(" ")
