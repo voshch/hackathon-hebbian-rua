@@ -5,12 +5,15 @@ where on the object, approach, grip, a checklist) and tool rest points relative
 to where the jaws closed or opened. Nothing is stored in base-frame coordinates.
 """
 
+import itertools
 import os
 import re
+from collections.abc import Callable
 from datetime import datetime
 from pathlib import Path
+from typing import Any
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 
 class Look(BaseModel):
@@ -35,6 +38,18 @@ class ReplayStep(BaseModel):
     by: str
 
 
+class GripPoint(BaseModel):
+    """A viable place to grip the object: located by hackathon.locate, then taken by skill lines."""
+
+    id: str = Field(default="", description="short stable name, e.g. neck")
+    part: str = Field(description="the place on the object to hover over")
+    across: str = Field(description="what the jaws turn perpendicular to")
+    opening: float
+    steps: list[str] = Field(description="skill lines after locating, no Gemini")
+    pitfalls: list[str] = Field(default_factory=list)
+    kept: int = 1
+
+
 class Conditioning(BaseModel):
     """What worked for one task on one object, distilled from a one-shot run or a guided one."""
 
@@ -49,6 +64,7 @@ class Conditioning(BaseModel):
     poses: list[RelativePose] = Field(default_factory=list)
     lines: list[str] = Field(default_factory=list)
     replay: list[ReplayStep] = Field(default_factory=list)
+    grips: list[GripPoint] = Field(default_factory=list)
     source: str
     recorded: str = Field(
         default_factory=lambda: datetime.now().isoformat("T", "seconds")
@@ -56,11 +72,203 @@ class Conditioning(BaseModel):
     kept: int = 1
 
 
+class Solution(BaseModel):
+    """A v1 solution (before conditioning): action_sequence calls in an anchor frame, read from older entries."""
+
+    model_config = ConfigDict(extra="allow")
+
+    strategy: str = ""
+    when: str = ""
+    calls: list[dict[str, Any]] = Field(default_factory=list)
+    anchor: dict[str, float] | None = None
+    source: str = ""
+    recorded: str = ""
+    tries: int = 0
+    successes: int = 0
+    reference: str = ""
+    grab: str = ""
+    approach: str = ""
+    grip: str = ""
+    held: dict[str, Any] | None = None
+    label: str | None = None
+
+    @property
+    def score(self) -> float:
+        return (self.successes + 1) / (self.tries + 2)
+
+
 class ObjectEntry(BaseModel):
     name: str
     look: Look
     tasks: dict[str, Conditioning] = Field(default_factory=dict)
     notes: list[str] = Field(default_factory=list)
+    pick: list[Solution] = Field(default_factory=list)
+    place: dict[str, list[Solution]] = Field(default_factory=dict)
+
+    @model_validator(mode="before")
+    @classmethod
+    def _migrate(cls, raw: Any) -> Any:
+        if not isinstance(raw, dict):
+            return raw
+        for migration in MIGRATIONS:
+            raw = migration(raw)
+        return raw
+
+
+def _v1_poses(calls: list[dict[str, Any]]) -> list[dict[str, float]]:
+    """Rest points of v1 anchor-frame calls, relative to where the jaws first closed."""
+    points: list[tuple[list[float], float]] = []
+    position: list[float] | None = None
+    opening = 1.0
+    for call in calls:
+        for step in call.get("steps", []):
+            goal = step.get("goal") or {}
+            if "position_mm" in goal:
+                position = list(goal["position_mm"])
+            if "gripper_opening" in step:
+                opening = float(step["gripper_opening"])
+            if position is not None:
+                points.append((position, opening))
+    if not points:
+        return []
+    grasp = next(
+        (
+            point
+            for before, point in itertools.pairwise(points)
+            if point[1] <= 0.05 < before[1]
+        ),
+        points[-1],
+    )[0]
+    return [
+        {
+            "above_grasp_mm": round(where[2] - grasp[2], 1),
+            "beside_grasp_mm": round(
+                ((where[0] - grasp[0]) ** 2 + (where[1] - grasp[1]) ** 2) ** 0.5, 1
+            ),
+            "above_table_mm": round(where[2], 1),
+            "gripper": round(gripper, 2),
+        }
+        for where, gripper in points
+    ]
+
+
+def _v1_task(task: str, solutions: list[dict[str, Any]]) -> dict[str, Any]:
+    best = max(
+        solutions,
+        key=lambda item: (item.get("successes", 0) + 1) / (item.get("tries", 0) + 2),
+    )
+    return {
+        "task": task,
+        "mode": "v1",
+        "grab": best.get("grab", ""),
+        "where": best.get("reference", ""),
+        "approach": best.get("approach", ""),
+        "grip": best.get("grip", ""),
+        "checklist": [item["strategy"] for item in solutions if item.get("strategy")],
+        "pitfalls": [
+            f"use when: {item['when']}" for item in solutions if item.get("when")
+        ],
+        "poses": _v1_poses(best.get("calls", [])),
+        "source": best.get("source") or "v1",
+        "recorded": best.get("recorded") or datetime.now().isoformat("T", "seconds"),
+        "kept": max(best.get("successes", 0), 1),
+    }
+
+
+def _from_v1(raw: dict[str, Any]) -> dict[str, Any]:
+    """v1 pick and place solution lists become task conditioning, the lists stay for older readers."""
+    tasks = dict(raw.get("tasks") or {})
+    if raw.get("pick") and "pick" not in tasks:
+        tasks["pick"] = _v1_task("pick", raw["pick"])
+    for slot, solutions in (raw.get("place") or {}).items():
+        name = f"place_in_{key(slot)}"
+        if solutions and name not in tasks:
+            tasks[name] = _v1_task(f"place in {slot.replace('_', ' ')}", solutions)
+    return {**raw, "tasks": tasks}
+
+
+def _after(line: str, marker: str) -> str:
+    _, found, rest = line.partition(marker)
+    return rest.strip().rstrip(".") if found else ""
+
+
+def _from_replay(raw: dict[str, Any]) -> dict[str, Any]:
+    """Taught replay steps become a grip point: the part from the line moving over it, the skill lines after the last Gemini line."""
+    tasks = {}
+    for name, task in (raw.get("tasks") or {}).items():
+        replay = task.get("replay") or []
+        if replay and not task.get("grips"):
+            gemini = [
+                index for index, step in enumerate(replay) if step["by"] == "gemini"
+            ]
+            lines = [step["line"] for step in replay]
+            after = replay[gemini[-1] + 1 :] if gemini else replay
+            steps = [step["line"] for step in after if step["by"] == "skill"]
+            part = next(
+                (_after(line, " over ") for line in lines if " over " in line), ""
+            )
+            across = next(
+                (
+                    _after(line, "perpendicular to ")
+                    for line in lines
+                    if "perpendicular to " in line
+                ),
+                "",
+            )
+            opening = next(
+                (
+                    float(found[1]) / 100
+                    for line in steps
+                    if (found := re.search(r"open gripper to (\d+)", line))
+                ),
+                1.0,
+            )
+            task = {
+                **task,
+                "grips": [
+                    {
+                        "part": part or task.get("where", ""),
+                        "across": across,
+                        "opening": opening,
+                        "steps": steps,
+                        "kept": task.get("kept", 1),
+                    }
+                ],
+            }
+        tasks[name] = task
+    return {**raw, "tasks": tasks}
+
+
+def _grip_ids(raw: dict[str, Any]) -> dict[str, Any]:
+    """Every grip point gets a short stable id, from its part when it has none."""
+    tasks = {}
+    for name, task in (raw.get("tasks") or {}).items():
+        grips = []
+        for number, grip in enumerate(task.get("grips") or [], 1):
+            if not grip.get("id"):
+                part = grip.get("part", "").lower()
+                named = "neck" if "meets the metal" in part else key(part)[:24]
+                grip = {**grip, "id": named or f"grip_{number}"}
+            grips.append(grip)
+        tasks[name] = {**task, "grips": grips} if grips else task
+    return {**raw, "tasks": tasks}
+
+
+def _task_keys(raw: dict[str, Any]) -> dict[str, Any]:
+    """Task keys without the object's own name: "pick up the fork" and "pick" meet."""
+    name = raw.get("name", "")
+    tasks = {
+        task_key(task, name): item for task, item in (raw.get("tasks") or {}).items()
+    }
+    return {**raw, "tasks": tasks}
+
+
+MIGRATIONS: list[Callable[[dict[str, Any]], dict[str, Any]]] = [
+    _from_v1,
+    _from_replay,
+    _grip_ids,
+    _task_keys,
+]
 
 
 def root() -> Path:
@@ -94,11 +302,7 @@ def load_object(name: str) -> ObjectEntry | None:
     path = _path(name)
     if not path.is_file():
         return None
-    entry = ObjectEntry.model_validate_json(path.read_text())
-    entry.tasks = {
-        task_key(task, entry.name): item for task, item in entry.tasks.items()
-    }
-    return entry
+    return ObjectEntry.model_validate_json(path.read_text())
 
 
 def save(entry: ObjectEntry) -> Path:
@@ -130,6 +334,13 @@ def find_task(text: str) -> tuple[ObjectEntry, str] | None:
     return None
 
 
+def best_grip(conditioning: Conditioning, grip_id: str = "") -> GripPoint | None:
+    """The grip point with this id, else the one that worked most often."""
+    if grip_id:
+        return next((grip for grip in conditioning.grips if grip.id == grip_id), None)
+    return max(conditioning.grips, key=lambda grip: grip.kept, default=None)
+
+
 def _pose(pose: RelativePose) -> str:
     return (
         f"{pose.above_grasp_mm:+.0f} mm above the grasp point, "
@@ -153,6 +364,11 @@ def render_task(entry: ObjectEntry, conditioning: Conditioning) -> str:
         ),
     ]
     lines.extend(f"- pitfall: {pitfall}" for pitfall in conditioning.pitfalls)
+    for grip in conditioning.grips:
+        lines.append(
+            f"- grip point {grip.id} (worked {grip.kept}x): {grip.part}, jaws across "
+            f"{grip.across}, then: {'; '.join(grip.steps)}"
+        )
     if conditioning.poses:
         lines.append("- tool rest points that worked, in order:")
         lines.extend(f"  {_pose(pose)}" for pose in conditioning.poses)

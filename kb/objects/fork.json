@@ -1,116 +1,99 @@
 {
- "name": "fork",
- "look": {
-  "description": "A shiny silver metal fork with four tines and a dark brown handle, resting diagonally on a light gray woven placemat."
- },
- "tasks": {
-  "pick": {
-   "task": "pick",
-   "mode": "guided",
-   "grab": "the brown handle",
-   "where": "on the upper part of the handle, just below where it meets the silver metal collar",
-   "approach": "from straight above, looking down, with the jaws oriented perpendicular to the long axis of the handle",
-   "grip": "open to 0.25 before lowering, then close to 0.09 to hold the handle firmly",
-   "checklist": [
-    "Face the fork from above, about 77 mm above the table.",
-    "Move directly over the handle near the metal collar, about 46 mm above the table, turn the jaws so the closing axis is perpendicular to the handle, and open them to 0.25.",
-    "Lower straight down to 20 mm above the table so the jaws straddle the handle.",
-    "Close the gripper to 0.09 to grasp the handle.",
-    "Lift straight up."
-   ],
-   "pitfalls": [
-    "Close the gripper fully before facing the fork, so the closed jaws keep the wrist camera's view aligned.",
-    "Stop the descent at 20 mm above the table, lower (15 mm) is too far.",
-    "Align the jaws perpendicular to the handle in one turn before lowering, not in small steps."
-   ],
-   "poses": [
-    {
-     "above_grasp_mm": 57.0,
-     "beside_grasp_mm": 0.0,
-     "above_table_mm": 76.6,
-     "gripper": 0.01
-    },
-    {
-     "above_grasp_mm": 26.1,
-     "beside_grasp_mm": 0.0,
-     "above_table_mm": 45.7,
-     "gripper": 0.25
-    },
-    {
-     "above_grasp_mm": 0.0,
-     "beside_grasp_mm": 0.0,
-     "above_table_mm": 19.6,
-     "gripper": 0.25
-    },
-    {
-     "above_grasp_mm": 0.0,
-     "beside_grasp_mm": 0.0,
-     "above_table_mm": 19.6,
-     "gripper": 0.09
-    },
-    {
-     "above_grasp_mm": 15.4,
-     "beside_grasp_mm": 0.0,
-     "above_table_mm": 35.0,
-     "gripper": 0.09
-    },
-    {
-     "above_grasp_mm": 512.5,
-     "beside_grasp_mm": 0.0,
-     "above_table_mm": 532.1,
-     "gripper": 0.09
+  "name": "fork",
+  "look": {
+    "description": "A shiny silver metal fork with four tines and a dark brown handle, resting diagonally on a light gray woven placemat."
+  },
+  "tasks": {
+    "pick": {
+      "task": "pick",
+      "mode": "guided",
+      "grab": "the brown handle",
+      "where": "on the upper part of the handle, just below where it meets the silver metal collar",
+      "approach": "from straight above, looking down, with the jaws oriented perpendicular to the long axis of the handle",
+      "grip": "open to 0.25 before lowering, then close to 0.09 to hold the handle firmly",
+      "checklist": [
+        "Face the fork from above, about 77 mm above the table.",
+        "Move directly over the handle near the metal collar, about 46 mm above the table, turn the jaws so the closing axis is perpendicular to the handle, and open them to 0.25.",
+        "Lower straight down to 20 mm above the table so the jaws straddle the handle.",
+        "Close the gripper to 0.09 to grasp the handle.",
+        "Lift straight up."
+      ],
+      "pitfalls": [
+        "Close the gripper fully before facing the fork, so the closed jaws keep the wrist camera's view aligned.",
+        "Stop the descent at 20 mm above the table, lower (15 mm) is too far.",
+        "Align the jaws perpendicular to the handle in one turn before lowering, not in small steps."
+      ],
+      "poses": [
+        {
+          "above_grasp_mm": 57.0,
+          "beside_grasp_mm": 0.0,
+          "above_table_mm": 76.6,
+          "gripper": 0.01
+        },
+        {
+          "above_grasp_mm": 26.1,
+          "beside_grasp_mm": 0.0,
+          "above_table_mm": 45.7,
+          "gripper": 0.25
+        },
+        {
+          "above_grasp_mm": 0.0,
+          "beside_grasp_mm": 0.0,
+          "above_table_mm": 19.6,
+          "gripper": 0.25
+        },
+        {
+          "above_grasp_mm": 0.0,
+          "beside_grasp_mm": 0.0,
+          "above_table_mm": 19.6,
+          "gripper": 0.09
+        },
+        {
+          "above_grasp_mm": 15.4,
+          "beside_grasp_mm": 0.0,
+          "above_table_mm": 35.0,
+          "gripper": 0.09
+        },
+        {
+          "above_grasp_mm": 512.5,
+          "beside_grasp_mm": 0.0,
+          "above_table_mm": 532.1,
+          "gripper": 0.09
+        }
+      ],
+      "source": "real",
+      "recorded": "2026-11-29T05:45:56",
+      "kept": 2,
+      "lines": [
+        "close gripper",
+        "turn to face the fork",
+        "position gripper directly over the part where the fork handle meets the metal",
+        "turn gripper to be perpendicular to the handle",
+        "open gripper to 25%",
+        "down until gripper is level with handle",
+        "up 3cm",
+        "down 2cm",
+        "close gripper fully",
+        "all the way up"
+      ],
+      "grips": [
+        {
+          "part": "the part where the fork handle meets the metal",
+          "across": "the handle",
+          "opening": 0.25,
+          "steps": [
+            "open gripper to 25%",
+            "down 14mm",
+            "close gripper fully",
+            "all the way up"
+          ],
+          "pitfalls": [
+            "Stop the descent at 20 mm above the table, lower (15 mm) is too far."
+          ],
+          "kept": 2
+        }
+      ]
     }
-   ],
-   "source": "real",
-   "recorded": "2026-11-29T05:45:56",
-   "kept": 2,
-   "lines": [
-    "close gripper",
-    "turn to face the fork",
-    "position gripper directly over the part where the fork handle meets the metal",
-    "turn gripper to be perpendicular to the handle",
-    "open gripper to 25%",
-    "down until gripper is level with handle",
-    "up 3cm",
-    "down 2cm",
-    "close gripper fully",
-    "all the way up"
-   ],
-   "replay": [
-    {
-     "line": "close gripper fully",
-     "by": "skill"
-    },
-    {
-     "line": "turn to face the fork",
-     "by": "gemini"
-    },
-    {
-     "line": "position gripper directly over the part where the fork handle meets the metal",
-     "by": "gemini"
-    },
-    {
-     "line": "turn gripper to be perpendicular to the handle",
-     "by": "gemini"
-    },
-    {
-     "line": "open gripper to 25%",
-     "by": "skill"
-    },
-    {
-     "line": "down 14mm",
-     "by": "skill"
-    },
-    {
-     "line": "close gripper fully",
-     "by": "skill"
-    },
-    {
-     "line": "all the way up",
-     "by": "skill"
-    }
-   ]
-  }
- },
- "notes": []
+  },
+  "notes": []
 }

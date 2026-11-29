@@ -167,14 +167,14 @@ def held_close(keys: list[Key]) -> int | None:
     return held[-1] if held else (closes[-1] if closes else None)
 
 
-def gripper_step(opening: float) -> kb.ReplayStep:
+def gripper_step(opening: float) -> str:
     """An absolute gripper line for the opening reached: bare open and close are relative steps."""
     if opening <= GRIPPER_CHANGED:
-        return kb.ReplayStep(line="close gripper fully", by="skill")
-    return kb.ReplayStep(line=f"open gripper to {round(opening * 100)}%", by="skill")
+        return "close gripper fully"
+    return f"open gripper to {round(opening * 100)}%"
 
 
-def skill_steps(poses: list[kb.RelativePose]) -> list[kb.ReplayStep]:
+def skill_steps(poses: list[kb.RelativePose]) -> list[str]:
     """The merged grasp as skill lines: open, one descent, a full close, the lift."""
     grasp = next(
         (
@@ -186,13 +186,13 @@ def skill_steps(poses: list[kb.RelativePose]) -> list[kb.ReplayStep]:
     )
     if grasp is None or grasp == 0:
         return []
-    lines = [gripper_step(poses[grasp - 1].gripper).line]
+    lines = [gripper_step(poses[grasp - 1].gripper)]
     if poses[0].above_grasp_mm >= 1:
         lines.append(f"down {round(poses[0].above_grasp_mm)}mm")
     lines.append("close gripper fully")
     if poses[-1].above_grasp_mm >= 1 and poses[-1] is not poses[grasp]:
         lines.append(f"up {round(poses[-1].above_grasp_mm)}mm")
-    return [kb.ReplayStep(line=line, by="skill") for line in lines]
+    return lines
 
 
 def _relative(key: Key, grasp: Key, opening: float) -> kb.RelativePose:

@@ -6,9 +6,13 @@ from datetime import datetime
 from typing import Any
 
 from google.genai import types
+from hebbian_rua.client.contract.station_api import (
+    ActionSequenceCompleted,
+    ProgramRejected,
+)
 from pydantic import BaseModel
 
-from hackathon import kb, skills
+from hackathon import kb, locate, skills
 from hackathon.agent import Context
 from hackathon.agents.simple.agent import Simple
 from hackathon.agents.teach import record
@@ -17,24 +21,21 @@ from hackathon.rehearse import ARM
 from hackathon.settings import data_directory
 
 HELP = """\
-pick up the fork   a known object and task with taught steps replays them: skill
-                   steps without Gemini, Gemini steps with the conditioning, and on a
-                   failed step Gemini finishes with the conditioning; any other line
-                   goes the usual skills, reach or Gemini path, with the conditioning
-                   of known objects it names
+pick up the fork   a known object and task with grip points: locate the best grip
+                   point (hackathon.locate), then its skill lines compiled into one
+                   action sequence, no Gemini; any failure hands the task to Gemini
+                   with the conditioning. Any other line goes the usual skills,
+                   reach or Gemini path, with the conditioning of objects it names
 /keep              it worked in one shot: distill the last instruction into
                    conditioning for its object and task
 /keep TASK         it worked step by step: distill every step since the last /keep
-                   or /drop into a checklist and replay steps for TASK, e.g.
-                   /keep pick up the fork
+                   or /drop into conditioning and a grip point (where to locate,
+                   what to cross, the skill lines after), e.g. /keep pick up the fork
 /drop              forget the steps so far and start over
 /show [OBJECT]     the knowledge base, or one object
 The arm is recorded the whole time: every rest point of the tool and gripper."""
 
-GRIPPER_CLOSED = 0.05
 HELD_OPENING = 0.03
-GRIPPER_OFF = 0.15
-JOG_SHARE = 0.8
 TRANSCRIPT_LINES = 40
 TRANSCRIPT_CHARACTERS = 300
 
@@ -47,6 +48,8 @@ class Distilled(BaseModel):
     where: str
     approach: str
     grip: str
+    part: str
+    across: str
     checklist: list[str]
     pitfalls: list[str]
 
@@ -87,8 +90,8 @@ class Teach(Simple):
                 print(f"/{word}: {error}", flush=True)
             return
         match = kb.find_task(task)
-        if match is not None and match[0].tasks[match[1]].replay:
-            await self._replay(task, *match)
+        if match is not None and kb.best_grip(match[0].tasks[match[1]]) is not None:
+            await self._pick(task, *match)
             return
         self._typed.append(task)
         self._typed_keys.append(len(self._recorder.keys))
@@ -96,10 +99,16 @@ class Teach(Simple):
         self._line_key = len(self._recorder.keys)
         await self._gemini(task, kb.mentioned(task))
 
-    async def _gemini(self, task: str, found: list[kb.ObjectEntry]) -> bool:
+    async def _gemini(
+        self, task: str, found: list[kb.ObjectEntry], low: bool = False
+    ) -> bool:
         """The line through Gemini, with the conditioning of found objects. True when Gemini called finish."""
         robot, _, config = await self._connect()
-        if found:
+        if low and not found:
+            config.thinking_config = types.ThinkingConfig(
+                thinking_level=types.ThinkingLevel.LOW
+            )
+        elif found:
             names = ", ".join(entry.name for entry in found)
             print(f"conditioning from the knowledge base: {names}", flush=True)
             task = "\n\n".join(
@@ -118,95 +127,65 @@ class Teach(Simple):
         await super().solve(task)
         return robot.finish_reason is not None
 
-    async def _skill(self, line: str, grasping: bool) -> tuple[bool, str]:
-        """Run a taught skill line without Gemini, with what went wrong when it did not do what it says."""
-        skill = skills.match(line)
-        if skill is None:
-            needed = False
+    async def _instruct(self, line: str) -> bool:
+        return await self._gemini(line, [], low=True)
 
-            async def refuse(_: str) -> bool:
-                nonlocal needed
-                needed = True
-                return False
-
-            key = "real" if self.context.scenario is None else "sim"
-            await skills.perform(
-                line, self.context.station, self.context.lease, key, refuse
+    async def _take(self, grip: kb.GripPoint) -> str:
+        """The grip point's skill lines as one compiled action sequence. Empty when the jaws hold, else why not."""
+        station = self.context.station
+        key = "real" if self.context.scenario is None else "sim"
+        try:
+            request = await skills.sequence(grip.steps, station, key)
+        except ValueError as error:
+            return f"the grip lines do not plan: {error}"
+        outcome = await station.compile_action_sequence(request)
+        if isinstance(outcome, ProgramRejected):
+            return "the station rejects the grip lines: " + "; ".join(
+                item.detail for item in outcome.diagnostics
             )
-            return not needed, "no skill or reach understands this line"
-        arm = self.context.station.arm(ARM)
-        before = await arm.state()
-        completed = await skills.run(skill, self.context.station, self.context.lease)
-        after = await arm.state()
-        if not completed:
-            return False, "the skill did not complete"
-        if skill.name in ("gripper", "gripper_step"):
-            start = before.gripper_opening or 0.0
-            target = skill.value if skill.name == "gripper" else start + skill.value
-            target = min(max(target, 0.0), 1.0)
-            opening = after.gripper_opening or 0.0
-            if grasping and target <= GRIPPER_CLOSED and opening < HELD_OPENING:
-                return False, f"the jaws closed on nothing ({opening:.2f})"
-            if target > GRIPPER_CLOSED and abs(opening - target) > GRIPPER_OFF:
-                return (
-                    False,
-                    f"the gripper stopped at {opening:.2f}, asked {target:.2f}",
-                )
-        if skill.name == "jog" and before.tool is not None and after.tool is not None:
-            asked = sum(value * value for value in skill.delta) ** 0.5 * 1000
-            moved = (
-                sum(
-                    (b - a) ** 2
-                    for a, b in zip(
-                        before.tool.position, after.tool.position, strict=True
-                    )
-                )
-                ** 0.5
-                * 1000
-            )
-            if moved < asked * JOG_SHARE:
-                return False, f"the jog moved {moved:.0f} of {asked:.0f} mm"
-        return True, ""
-
-    async def _replay(self, task: str, entry: kb.ObjectEntry, name: str) -> None:
-        conditioning = entry.tasks[name]
-        steps = conditioning.replay
         print(
-            f"replaying {len(steps)} taught steps for '{conditioning.task}' on the "
-            f"{entry.name}",
+            f"compiled {len(request.steps)} steps: {'; '.join(grip.steps)}", flush=True
+        )
+        record_ = await self.context.lease.arm(ARM).run_action_sequence(
+            [step.arms[ARM] for step in request.steps]
+        )
+        if not isinstance(record_.phase, ActionSequenceCompleted):
+            return f"the grip sequence stopped: {record_.phase}"
+        opening = (await station.arm(ARM).state()).gripper_opening or 0.0
+        if any("close" in line for line in grip.steps) and opening < HELD_OPENING:
+            return f"the jaws closed on nothing ({opening:.2f})"
+        return ""
+
+    async def _pick(self, task: str, entry: kb.ObjectEntry, name: str) -> None:
+        conditioning = entry.tasks[name]
+        grip = kb.best_grip(conditioning)
+        assert grip is not None
+        print(
+            f"'{conditioning.task}' on the {entry.name}: locating {grip.part}",
             flush=True,
         )
-        done: list[str] = []
-        opened = False
-        for number, step in enumerate(steps, 1):
-            print(f"[replay {number}/{len(steps)}] {step.by}: {step.line}", flush=True)
-            if step.by == "skill":
-                ok, failure = await self._skill(step.line, opened)
-                skill = skills.match(step.line)
-                if skill is not None and skill.name in ("gripper", "gripper_step"):
-                    opened = skill.value > GRIPPER_CLOSED
-            else:
-                ok = await self._gemini(step.line, [entry])
-                failure = "" if ok else "Gemini did not finish the step"
-            if not ok:
-                rest = [later.line for later in steps[number:]]
-                print(
-                    f"step {number} failed: {failure}, Gemini finishes the task",
-                    flush=True,
-                )
-                await self._gemini(
-                    f"{task}. Replaying the taught steps, step {number} "
-                    f"'{step.line}' failed: {failure}. Done so far: {done or 'none'}. "
-                    f"Taught steps left: {rest or 'none'}. Finish the task from here.",
-                    [entry],
-                )
-                return
-            done.append(step.line)
+        reason = await locate.locate(
+            entry,
+            grip,
+            self.context.station,
+            self.context.lease,
+            self._instruct,
+            self.context.gemini,
+        )
+        reason = reason or await self._take(grip)
+        if reason:
+            print(f"{reason}, Gemini finishes the task", flush=True)
+            await self._gemini(
+                f"{task}. Locating {grip.part} and taking it with the taught lines "
+                f"failed: {reason}. Finish the task from here.",
+                [entry],
+            )
+            return
+        grip.kept += 1
         conditioning.kept += 1
         kb.save(entry)
         print(
-            f"replay done in {len(steps)} steps, '{conditioning.task}' kept "
-            f"{conditioning.kept}x",
+            f"done without Gemini after locating, grip point kept {grip.kept}x",
             flush=True,
         )
 
@@ -298,7 +277,10 @@ class Teach(Simple):
             "gripper opening): one positioning over the grasp spot, one descent to "
             "the grasp height that held, a full close, the lift; fold retries and "
             "small corrections into those steps instead of listing them. pitfalls: "
-            "what went wrong or nearly did, e.g. a grasp height that held poorly."
+            "what went wrong or nearly did, e.g. a grasp height that held poorly. part: "
+            "the place on the object to hover over before descending, phrased like "
+            "'the part where the handle meets the metal'. across: what the jaws turn "
+            "perpendicular to, e.g. 'the handle'."
         )
         response = await self.context.gemini.generate(
             [types.Part.from_bytes(data=jpeg, mime_type="image/jpeg"), prompt],
@@ -330,20 +312,8 @@ class Teach(Simple):
         if not keys:
             raise RuntimeError("the arm has not moved since the last /keep or /drop")
         poses = record.relative(keys)
-        lines: list[str] = []
-        replay: list[kb.ReplayStep] = []
-        if guided:
-            lines = self._typed_lines() or list(self._typed)
-            close = record.held_close(keys)
-            positioning = [
-                kb.ReplayStep(line=line, by="gemini")
-                for line, at in zip(self._typed, self._typed_keys, strict=True)
-                if close is None or at - self._key_mark <= close
-            ]
-            if positioning:
-                first = self._typed_keys[0] - self._key_mark
-                replay.append(record.gripper_step(keys[max(first - 1, 0)].opening))
-            replay += positioning + record.skill_steps(poses)
+        lines = (self._typed_lines() or list(self._typed)) if guided else []
+        steps = record.skill_steps(poses) if guided else []
         distilled = await self._distill(guided, task, typed, calls, poses)
         name = kb.key(distilled.object)
         entry = kb.load_object(name) or kb.ObjectEntry(
@@ -351,6 +321,22 @@ class Teach(Simple):
         )
         task_name = kb.task_key(task or distilled.task, name).replace("_", " ")
         previous = entry.tasks.get(kb.key(task_name))
+        grips = list(previous.grips) if previous else []
+        if steps:
+            same = [
+                grip for grip in grips if grip.part.lower() == distilled.part.lower()
+            ]
+            grips = [grip for grip in grips if grip not in same]
+            grips.append(
+                kb.GripPoint(
+                    part=distilled.part,
+                    across=distilled.across,
+                    opening=max(pose.gripper for pose in poses),
+                    steps=steps,
+                    pitfalls=distilled.pitfalls,
+                    kept=same[0].kept + 1 if same else 1,
+                )
+            )
         conditioning = kb.Conditioning(
             task=task_name,
             mode="guided" if guided else "one-shot",
@@ -362,19 +348,14 @@ class Teach(Simple):
             pitfalls=distilled.pitfalls,
             poses=poses,
             lines=lines,
-            replay=replay,
+            grips=grips,
             source=self.context.scenario.name if self.context.scenario else "real",
             kept=previous.kept + 1 if previous else 1,
         )
         entry.tasks[kb.key(task_name)] = conditioning
         path = kb.save(entry)
         self._restart()
-        steps = "".join(f"\n  {step.by}: {step.line}" for step in replay)
-        print(
-            f"kept to {path}\n{kb.render_task(entry, conditioning)}"
-            + (f"\n- replay:{steps}" if replay else ""),
-            flush=True,
-        )
+        print(f"kept to {path}\n{kb.render_task(entry, conditioning)}", flush=True)
 
     async def _do_show(self, name: str) -> None:
         if name:
