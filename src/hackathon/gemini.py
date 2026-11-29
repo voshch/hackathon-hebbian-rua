@@ -45,7 +45,7 @@ class Gemini:
     def __init__(self, model: str) -> None:
         self.model = model
         self.calls = 0
-        self.tokens = {"input": 0, "output": 0, "thinking": 0}
+        self.tokens = {"input": 0, "cached": 0, "output": 0, "thinking": 0}
         self.dollars = 0.0
         self._client = genai.Client(
             http_options=types.HttpOptions(
@@ -72,6 +72,7 @@ class Gemini:
             output = usage.candidates_token_count or 0
             thinking = usage.thoughts_token_count or 0
             self.tokens["input"] += prompt
+            self.tokens["cached"] += cached
             self.tokens["output"] += output
             self.tokens["thinking"] += thinking
             rate = price(self.model, date.today(), prompt)
