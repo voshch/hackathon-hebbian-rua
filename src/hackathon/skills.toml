@@ -35,7 +35,11 @@ in = [-1, 0, 0]
 open = ["open", "release", "drop", "loosen", "widen", "let"]
 close = ["close", "grip", "grab", "pinch", "squeeze", "clamp", "tighten", "shut"]
 words = ["gripper", "jaws", "jaw", "claw", "the", "a", "go", "please", "to", "up", "it", "set", "percent", "fully", "all", "way", "wide", "now"]
-amounts = { half = 0.5, halfway = 0.5, bit = 0.3, little = 0.3, slightly = 0.3, fully = 1.0, wide = 1.0 }
+amounts = { half = 0.5, halfway = 0.5, fully = 1.0, wide = 1.0 }
+steps = { bit = 0.1, little = 0.1, slightly = 0.1, lot = 0.4, more = 0.25 }
+step = 0.25
+incremental = ["open", "close", "widen", "loosen", "tighten"]
+retry = { times = 2, speed = 1.0, slack = 0.08 }
 
 [joints]
 default_degrees = [30, 10, 10, 10, 30]

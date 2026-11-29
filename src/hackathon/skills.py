@@ -18,14 +18,15 @@ from hebbian_rua.client.contract.station_api import (
     PoseProjection,
     ProjectedPoseOutcome,
 )
-from hebbian_rua.client.station_client import Lease, StationClient
+from hebbian_rua.client.station_client import Lease, LeasedArm, StationClient
+from hebbian_rua.client.station_types import CommandResult
 
 from hackathon import reach
 from hackathon.rehearse import ARM
 
 KNOWLEDGE = Path(__file__).with_name("skills.toml")
 JOINTS = ("pan", "lift", "elbow", "wrist", "roll")
-RELATIVE = {"jog", "joint", "gripper", "upright", "level"}
+RELATIVE = {"jog", "joint", "gripper", "gripper_step", "upright", "level"}
 
 
 @cache
@@ -124,6 +125,7 @@ def _gripper(words: list[str]) -> Skill | None:
     action: str | None = None
     opening: float | None = None
     amount: float | None = None
+    step: float | None = None
     for word in words:
         if word in gripper["open"]:
             action = "open"
@@ -133,9 +135,20 @@ def _gripper(words: list[str]) -> Skill | None:
             opening = number / 100 if abs(number) > 1 else number
         elif word in gripper["amounts"]:
             amount = gripper["amounts"][word]
+        elif word in gripper["steps"]:
+            step = gripper["steps"][word]
         elif word not in gripper["words"]:
             return None
     named = any(word in ("gripper", "jaws", "jaw", "claw") for word in words)
+    incremental = any(word in gripper["incremental"] for word in words)
+    if (
+        action is not None
+        and opening is None
+        and amount is None
+        and (step is not None or incremental)
+    ):
+        size = gripper["step"] if step is None else step
+        return Skill("gripper_step", value=size if action == "open" else -size)
     if action is None and not (named and (opening is not None or amount is not None)):
         return None
     if opening is None and amount is not None:
@@ -609,6 +622,26 @@ def _millimeters(position: list[float]) -> str:
     return "(" + ", ".join(f"{value * 1000:.0f}" for value in position) + ") mm"
 
 
+async def _grip(
+    arm: LeasedArm, station: StationClient, opening: float
+) -> CommandResult:
+    """Set the gripper, re-commanding slower when a close stops short on a false contact."""
+    retry = knowledge()["gripper"]["retry"]
+    result = await arm.set_gripper(opening)
+    speed = retry["speed"]
+    for _ in range(retry["times"]):
+        now = (await station.arm(ARM).state()).gripper_opening
+        if now is None or now - opening <= retry["slack"]:
+            break
+        print(
+            f"  gripper stopped at {now:.2f}, closing again at {speed} rad/s",
+            flush=True,
+        )
+        result = await arm.set_gripper(opening, max_joint_speed=speed)
+        speed /= 2
+    return result
+
+
 async def run(skill: Skill, station: StationClient, lease: Lease) -> bool:
     """Run one skill, print its outcome and where the tool ended, True when it completed."""
     arm = lease.arm(ARM)
@@ -616,7 +649,7 @@ async def run(skill: Skill, station: StationClient, lease: Lease) -> bool:
     before = list((await station.arm(ARM).state()).measured_joints)
     target: list[float] | None = None
     if skill.name == "reset":
-        await arm.set_gripper(0.0)
+        await _grip(arm, station, 0.0)
         position, orientation = await reset_pose(station)
         target = position
         result = await arm.move_to_pose(position, orientation, max_joint_speed=speed)
@@ -635,7 +668,10 @@ async def run(skill: Skill, station: StationClient, lease: Lease) -> bool:
     elif skill.name == "rehome":
         result = await arm.rehome()
     elif skill.name == "gripper":
-        result = await arm.set_gripper(skill.value)
+        result = await _grip(arm, station, skill.value)
+    elif skill.name == "gripper_step":
+        opening = (await station.arm(ARM).state()).gripper_opening or 0.0
+        result = await _grip(arm, station, min(max(opening + skill.value, 0.0), 1.0))
     elif skill.name == "joint":
         state = await station.arm(ARM).state()
         joints = list(state.commanded_joints or state.measured_joints)
@@ -712,7 +748,7 @@ async def run(skill: Skill, station: StationClient, lease: Lease) -> bool:
         print(f"{skill.name}: {result.outcome}{detail}{where}", flush=True)
     if moved:
         print(f"  joints moved (deg): {', '.join(moved)}", flush=True)
-    if state.gripper_opening is not None and skill.name == "gripper":
+    if state.gripper_opening is not None and skill.name in ("gripper", "gripper_step"):
         print(f"  gripper opening {state.gripper_opening:.2f}", flush=True)
     return result is not None and result.completed
 
@@ -916,7 +952,7 @@ async def perform(
         _last = (key, phrase(task), learned.get("table"))
         _recent[key] = phrase(task)
         if parsed_skill is not None and parsed_skill.name == "reset":
-            await lease.arm(ARM).set_gripper(0.0)
+            await _grip(lease.arm(ARM), station, 0.0)
         await run(Skill("learned", joints=tuple(learned["joints"])), station, lease)
         return False
     skill = match(task)
