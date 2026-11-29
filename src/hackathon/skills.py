@@ -17,17 +17,14 @@ from hebbian_rua.client.contract.station_api import (
     ActionSequenceGripper,
     ActionSequenceJointsMovement,
     ActionSequenceMove,
-    ActionSequencePoseMovement,
     ActionSequenceRequest,
     ActionSequenceStep,
-    ApproachDirection,
     CommandRefused,
     GraspOrientation,
     PoseDescription,
     PoseProjection,
     ProgramCompiled,
     ProgramRejected,
-    ProjectedPoseOutcome,
     QuaternionOrientation,
     StationStreamJointsCommand,
 )
@@ -43,6 +40,14 @@ from hackathon.rehearse import ARM
 KNOWLEDGE = Path(__file__).with_name("skills.toml")
 JOINTS = ("pan", "lift", "elbow", "wrist", "roll")
 RELATIVE = {"jog", "joint", "gripper", "gripper_step", "upright", "level", "contact"}
+NEVER_LEARNED = RELATIVE | {
+    "reset",
+    "save_reset",
+    "roll_neutral",
+    "joint_to",
+    "look_down",
+    "look_level",
+}
 
 
 @cache
@@ -213,6 +218,39 @@ def _joint(words: list[str]) -> Skill | None:
     return Skill("joint", value=math.radians(sign * degrees), joint=index)
 
 
+def _joint_to(words: list[str]) -> Skill | None:
+    """An absolute joint angle: roll to 0 deg, set the lift to -20, pan to 0.5 rad."""
+    if "to" not in words:
+        return None
+    joints = knowledge()["joints"]
+    index: int | None = None
+    value: float | None = None
+    radians = False
+    filler = {"set", "the", "to", "move", "turn", "rotate", "go", "please", "joint"}
+    for position, word in enumerate(words):
+        number = _number(word)
+        if word in joints["names"]:
+            index = joints["names"][word]
+        elif number is not None and position and words[position - 1] == "joint":
+            index = int(number) - 1
+        elif number is not None:
+            value = number
+        elif word in ("rad", "rads", "radian", "radians"):
+            radians = True
+        elif word in ("deg", "degree", "degrees", "minus", "negative"):
+            if word in ("minus", "negative") and value is None:
+                filler.add("__negate__")
+        elif word not in filler and word not in joints["effector"]:
+            return None
+    if index is None or value is None or not 0 <= index <= 4:
+        return None
+    if "__negate__" in filler:
+        value = -abs(value)
+    return Skill(
+        "joint_to", value=value if radians else math.radians(value), joint=index
+    )
+
+
 _last_jog_mm: float | None = None
 
 
@@ -281,68 +319,29 @@ def match(text: str) -> Skill | None:
     for skill in knowledge()["skills"]:
         if phrase in skill["phrases"]:
             return Skill(skill["name"])
-    return _attitude(words) or _gripper(words) or _joint(words) or _jog(words)
-
-
-def _reset_orientation(x: float, y: float, yaw: float) -> GraspOrientation:
-    tilt = math.radians(knowledge()["reset"]["tilt"])
-    outward = math.atan2(y, x)
-    return GraspOrientation(
-        approach=ApproachDirection(
-            [
-                math.sin(tilt) * math.cos(outward),
-                math.sin(tilt) * math.sin(outward),
-                -math.cos(tilt),
-            ]
-        ),
-        jaw_yaw_radians=math.radians(yaw),
-    )
-
-
-async def _reaches(
-    station: StationClient, position: list[float], orientation: GraspOrientation
-) -> bool:
-    projection = await station.arm(ARM).preview_pose(position, orientation)
     return (
-        isinstance(projection, PoseProjection)
-        and isinstance(projection.outcome, ProjectedPoseOutcome)
-        and projection.outcome.within_tolerance
+        _joint_to(words)
+        or _attitude(words)
+        or _gripper(words)
+        or _joint(words)
+        or _jog(words)
     )
 
 
-_reset_pose: tuple[list[float], GraspOrientation] | None = None
+def reset_joints() -> list[float]:
+    """The recorded reset servo pose: camera top-down and upright, gripper closed."""
+    return [float(value) for value in knowledge()["reset"]["joints"]]
 
 
-async def reset_pose(station: StationClient) -> tuple[list[float], GraspOrientation]:
-    """The highest reachable tool point that looks down, tilted outward by `tilt`."""
-    global _reset_pose
-    if _reset_pose is not None:
-        return _reset_pose
-    reset = knowledge()["reset"]
-    y = reset["y"]
-    best: tuple[float, list[float], GraspOrientation] | None = None
-    for x in reset["x"]:
-        for yaw in reset["jaw_yaw"]:
-            orientation = _reset_orientation(x, y, yaw)
-            low, high = reset["z_low"], reset["z_high"]
-            if not await _reaches(station, [x, y, low], orientation):
-                continue
-            if best is not None and not await _reaches(
-                station, [x, y, best[0] + reset["z_resolution"]], orientation
-            ):
-                continue
-            while high - low > reset["z_resolution"]:
-                middle = (low + high) / 2
-                if await _reaches(station, [x, y, middle], orientation):
-                    low = middle
-                else:
-                    high = middle
-            if best is None or low > best[0]:
-                best = (low, [x, y, low], orientation)
-    if best is None:
-        raise RuntimeError("no reachable reset pose in skills.toml [reset]")
-    _reset_pose = (best[1], best[2])
-    return _reset_pose
+def save_reset(joints: list[float]) -> None:
+    """Record joints as the reset pose in skills.toml."""
+    text = KNOWLEDGE.read_text()
+    line = "joints = [" + ", ".join(f"{value:.4f}" for value in joints) + "]"
+    start = text.index("[reset]\n")
+    end = text.index("\n[", start + 1)
+    section = re.sub(r"(?m)^joints = \[.*\]$", line, text[start:end])
+    KNOWLEDGE.write_text(text[:start] + section + text[end:])
+    knowledge.cache_clear()
 
 
 def _rotate(quaternion: list[float], vector: tuple[float, float, float]) -> list[float]:
@@ -908,6 +907,32 @@ def _held(
     return None
 
 
+def _pitch_flex(
+    kinematics: _Kinematics, joints: list[float], down: bool
+) -> tuple[float, float]:
+    """Wrist flex alone that points the jaws straight down, or level outward, and the deg it stays off."""
+    position = kinematics.pose(joints)[0]
+    outward = (position[0], position[1])
+    low, high = kinematics.limits()[3]
+    low, high = min(low, joints[3]), max(high, joints[3])
+    best, best_off = joints[3], 180.0
+    steps = int((high - low) / math.radians(0.25)) + 1
+    for step in range(steps + 1):
+        flex = low + (high - low) * step / steps
+        candidate = [*joints[:3], flex, joints[4]]
+        approach = reach.axis_z(kinematics.pose(candidate)[1])
+        elevation = math.degrees(math.asin(max(-1.0, min(1.0, approach[2]))))
+        if down:
+            off = elevation + 90
+        elif approach[0] * outward[0] + approach[1] * outward[1] > 0:
+            off = abs(elevation)
+        else:
+            continue
+        if off < best_off and not kinematics.collides(candidate):
+            best, best_off = flex, off
+    return best, best_off
+
+
 def _model(state: object) -> tuple[_Kinematics, list[float]]:
     joints = list(state.commanded_joints or state.measured_joints)
     return _Kinematics(
@@ -977,7 +1002,9 @@ async def sequence(
         reachable = _reach_goal(words)
         if reachable is not None and _azimuthal(reachable[0]):
             entry = None
-        if entry is not None and not (skill is not None and skill.name in RELATIVE):
+        if entry is not None and not (
+            skill is not None and skill.name in NEVER_LEARNED
+        ):
             target = list(entry["joints"])
             add(ActionSequenceMove(goal=ActionSequenceJointsMovement(joints=target)))
             plan.tool, plan.joints = await _settle(station, kinematics, target)
@@ -1049,19 +1076,32 @@ async def sequence(
             add(ActionSequenceMove(goal=ActionSequenceJointsMovement(joints=target)))
             plan.tool, plan.joints = await _settle(station, kinematics, target)
         elif skill.name == "reset":
-            position, orientation = await reset_pose(station)
+            target = reset_joints()
             add(
                 ActionSequenceMove(
-                    goal=ActionSequencePoseMovement(
-                        position=position, orientation=orientation
-                    ),
+                    goal=ActionSequenceJointsMovement(joints=target),
                     gripper_opening=0.0,
                 )
             )
-            plan.tool, plan.joints = await _settle(
-                station, kinematics, None, position, orientation
-            )
+            plan.tool, plan.joints = await _settle(station, kinematics, target)
             plan.opening = 0.0
+        elif skill.name in ("look_down", "look_level"):
+            target = list(plan.joints)
+            target[3], off = _pitch_flex(
+                kinematics, plan.joints, skill.name == "look_down"
+            )
+            if off >= 1:
+                print(f"  {line}: pitch limited at {off:.0f} deg off", flush=True)
+            add(ActionSequenceMove(goal=ActionSequenceJointsMovement(joints=target)))
+            plan.tool, plan.joints = await _settle(station, kinematics, target)
+        elif skill.name in ("joint_to", "roll_neutral"):
+            target = list(plan.joints)
+            if skill.name == "joint_to":
+                target[skill.joint] = skill.value
+            else:
+                target[4] = reset_joints()[4]
+            add(ActionSequenceMove(goal=ActionSequenceJointsMovement(joints=target)))
+            plan.tool, plan.joints = await _settle(station, kinematics, target)
         else:
             raise ValueError(f"{line!r} ({skill.name}) cannot go into a sequence")
     return ActionSequenceRequest(steps=steps)
@@ -1090,11 +1130,62 @@ async def run(skill: Skill, station: StationClient, lease: Lease) -> bool:
     speed = knowledge()["speed"]
     before = list((await station.arm(ARM).state()).measured_joints)
     target: list[float] | None = None
+    if skill.name in ("look_down", "look_level"):
+        state = await station.arm(ARM).state()
+        kinematics, joints = _model(state)
+        flex, off = _pitch_flex(kinematics, joints, skill.name == "look_down")
+        print(
+            f"  wrist flex {math.degrees(joints[3]):.0f} -> {math.degrees(flex):.0f} deg, "
+            f"roll held at {math.degrees(joints[4]):.0f} deg"
+            + (f", pitch limited at {off:.0f} deg off" if off >= 1 else ""),
+            flush=True,
+        )
+        skill = Skill("joint", value=flex - joints[3], joint=3)
+    if skill.name == "roll_neutral":
+        skill = Skill("joint_to", value=reset_joints()[4], joint=4)
+    if skill.name == "joint_to":
+        state = await station.arm(ARM).state()
+        current = list(state.commanded_joints or state.measured_joints)[skill.joint]
+        print(
+            f"  {JOINTS[skill.joint]} {math.degrees(current):.0f} -> "
+            f"{math.degrees(skill.value):.0f} deg",
+            flush=True,
+        )
+        skill = Skill("joint", value=skill.value - current, joint=skill.joint)
     if skill.name == "reset":
+        joints = reset_joints()
+        print(
+            "  reset joints (deg): "
+            + ", ".join(
+                f"{name} {math.degrees(value):.0f}"
+                for name, value in zip(JOINTS, joints, strict=True)
+            )
+            + ", gripper closed",
+            flush=True,
+        )
+        await arm.run_action_sequence(
+            [
+                ActionSequenceMove(
+                    goal=ActionSequenceJointsMovement(joints=joints),
+                    gripper_opening=0.0,
+                )
+            ]
+        )
         await _grip(arm, station, 0.0)
-        position, orientation = await reset_pose(station)
-        target = position
-        result = await arm.move_to_pose(position, orientation, max_joint_speed=speed)
+        result = await arm.move_to_joints(joints, max_joint_speed=speed)
+    elif skill.name == "save_reset":
+        joints = list((await station.arm(ARM).state()).measured_joints)
+        save_reset(joints)
+        print(
+            "  saved as reset (deg): "
+            + ", ".join(
+                f"{name} {math.degrees(value):.0f}"
+                for name, value in zip(JOINTS, joints, strict=True)
+            )
+            + ", gripper closed on reset",
+            flush=True,
+        )
+        result = None
     elif skill.name in ("upright", "level"):
         state = await station.arm(ARM).state()
         if state.tool is None:
@@ -1397,7 +1488,7 @@ async def perform(
     if (
         learned is not None
         and parsed_skill is not None
-        and parsed_skill.name in RELATIVE
+        and parsed_skill.name in NEVER_LEARNED
     ):
         learned = None
     if learned is not None:
@@ -1408,17 +1499,12 @@ async def perform(
         )
         _last = (key, phrase(task), learned.get("table"))
         _recent[key] = phrase(task)
-        if parsed_skill is not None and parsed_skill.name == "reset":
-            await _grip(lease.arm(ARM), station, 0.0)
         await run(Skill("learned", joints=tuple(learned["joints"])), station, lease)
         return False
     skill = match(task)
     if skill is not None:
         print(f"[1 skill] {skill.name}", flush=True)
-        completed = await run(skill, station, lease)
-        if completed and skill.name == "reset":
-            joints = list((await station.arm(ARM).state()).measured_joints)
-            learn(key, task, joints, "reset skill")
+        await run(skill, station, lease)
         return False
     parsed = _reach_goal(words)
     if parsed is not None:

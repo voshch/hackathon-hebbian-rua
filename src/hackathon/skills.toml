@@ -47,7 +47,7 @@ default_degrees = [30, 10, 10, 10, 30]
 words = ["move", "turn", "rotate", "spin", "bend", "joint", "the", "a", "by", "go", "please", "deg", "degree", "degrees", "and", "gripper", "end", "effector", "hand", "tool", "jaws", "claw", "camera", "it", "its"]
 roll_verbs = ["rotate", "spin", "turn"]
 effector = ["gripper", "effector", "hand", "tool", "jaws", "claw", "camera"]
-names = { base = 0, pan = 0, waist = 0, shoulder = 1, elbow = 2, forearm = 2, wrist = 3, flex = 3, pitch = 3, tilt = 3, nod = 3, roll = 4, twist = 4 }
+names = { base = 0, pan = 0, waist = 0, shoulder = 1, lift = 1, elbow = 2, forearm = 2, wrist = 3, flex = 3, pitch = 3, tilt = 3, nod = 3, roll = 4, twist = 4 }
 amounts = { bit = 5, little = 5, slightly = 5, lot = 30 }
 directions = { up = -1, raise = -1, down = 1, lower = 1, left = -1, right = 1, plus = 1, minus = -1, clockwise = 1, counterclockwise = -1 }
 
@@ -76,17 +76,28 @@ effort_joints = [1, 2, 3]
 effort_jump = 15
 
 [reset]
-y = 0.0
-x = [0.18, 0.20, 0.22, 0.24]
-jaw_yaw = [180, 165, 195, 210]
-tilt = 10
-z_low = 0.05
-z_high = 0.6
-z_resolution = 0.005
+joints = [0.0, -0.1411, -0.0682, 1.6056, 1.6194]
+gripper = 0.0
+
+[[skills]]
+name = "save_reset"
+phrases = ["save this as reset", "save this as the reset", "remember reset", "remember this as reset", "remember this as the reset", "save reset", "save the reset", "set reset here", "this is reset", "this is the reset", "record reset", "record the reset"]
+
+[[skills]]
+name = "look_down"
+phrases = ["look down", "look straight down", "point down", "point straight down", "face down", "face straight down", "look downwards", "point the gripper down", "point the jaws down", "pitch down fully"]
+
+[[skills]]
+name = "look_level"
+phrases = ["look forward", "look level", "look straight ahead", "look ahead", "point forward", "face forward", "point the gripper forward", "level the jaws"]
+
+[[skills]]
+name = "roll_neutral"
+phrases = ["roll to neutral", "roll neutral", "neutral roll", "level the camera", "level camera", "camera neutral", "camera to neutral", "reset the roll", "reset roll"]
 
 [[skills]]
 name = "reset"
-phrases = ["reset", "reset position", "reset pose", "reset the arm", "reset arm", "go to reset", "look down", "overview"]
+phrases = ["reset", "reset position", "reset pose", "reset the arm", "reset arm", "go to reset", "overview"]
 
 [[skills]]
 name = "contact"
