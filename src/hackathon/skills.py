@@ -332,8 +332,6 @@ async def run(skill: Skill, station: StationClient, lease: Lease) -> bool:
         state = await station.arm(ARM).state()
         joints = list(state.commanded_joints or state.measured_joints)
         joints[skill.joint] += skill.value
-        if skill.joint == 4:
-            joints[4] = (joints[4] + math.pi) % math.tau - math.pi
         result = await arm.move_to_joints(joints, max_joint_speed=speed)
         limits = re.search(
             r"Joint (\d) target \S+ rad is outside \[(\S+), (\S+)\] rad",
@@ -345,8 +343,17 @@ async def run(skill: Skill, station: StationClient, lease: Lease) -> bool:
                 float(limits[2]),
                 float(limits[3].rstrip(",")),
             )
-            joints[index] = min(max(joints[index], low), high)
-            print(f"  {JOINTS[index]} limited to {math.degrees(joints[index]):.0f} deg")
+            wrapped = (joints[index] + math.pi) % math.tau - math.pi
+            if index == 4 and low <= wrapped <= high:
+                joints[index] = wrapped
+                print(
+                    f"  {JOINTS[index]} the other way round, to {math.degrees(wrapped):.0f} deg"
+                )
+            else:
+                joints[index] = min(max(joints[index], low), high)
+                print(
+                    f"  {JOINTS[index]} limited to {math.degrees(joints[index]):.0f} deg"
+                )
             result = await arm.move_to_joints(joints, max_joint_speed=speed)
     elif skill.name == "jog":
         tool = (await station.arm(ARM).state()).tool
