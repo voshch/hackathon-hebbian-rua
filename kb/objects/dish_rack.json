@@ -1,0 +1,20 @@
+{
+  "name": "dish_rack",
+  "look": {
+    "description": "A white wire plate rack: six upright wire loops in a row on a white paper towel, plates stand on edge in the gaps between neighbouring loops."
+  },
+  "contacts": [
+    {
+      "id": "opening",
+      "part": "the middle of the first empty gap between two neighbouring white wire loops, on the rack's center line",
+      "across": "the white wire loops",
+      "opening": 1.0,
+      "pitfalls": [
+        "Pick a gap no plate stands or leans in.",
+        "Hover over the gap between two loops, never on top of a wire."
+      ],
+      "kept": 0
+    }
+  ],
+  "default_contact": "opening"
+}

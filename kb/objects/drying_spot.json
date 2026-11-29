@@ -1,0 +1,20 @@
+{
+  "name": "drying_spot",
+  "look": {
+    "description": "The bare brown wooden table right beside the long side of the white wire dish rack, on the robot's side of it, where bowls and cups dry upside down."
+  },
+  "contacts": [
+    {
+      "id": "opening",
+      "part": "the middle of the free patch of bare wooden table beside the dish rack's long side, clear of the rack, the caddy, the grey mat and any can",
+      "across": "the dish rack's long side",
+      "opening": 1.0,
+      "pitfalls": [
+        "Keep the whole held bowl or cup clear of the rack wires and the grey mat.",
+        "Choose a patch no other bowl or cup already stands on."
+      ],
+      "kept": 0
+    }
+  ],
+  "default_contact": "opening"
+}

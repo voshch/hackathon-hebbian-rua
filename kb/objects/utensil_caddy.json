@@ -1,0 +1,20 @@
+{
+  "name": "utensil_caddy",
+  "look": {
+    "description": "A black plastic cutlery caddy: a tall open box split into compartments by dividers, hooked onto the end of the white wire dish rack beside the grey mat."
+  },
+  "contacts": [
+    {
+      "id": "opening",
+      "part": "the center of an empty compartment of the black caddy, seen from above as a dark rectangular well",
+      "across": "the caddy's long side",
+      "opening": 1.0,
+      "pitfalls": [
+        "Aim for a compartment with no cutlery standing in it.",
+        "Hover over the black caddy's opening, not the grey mat or the white wire rack beside it."
+      ],
+      "kept": 0
+    }
+  ],
+  "default_contact": "opening"
+}
