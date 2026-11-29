@@ -363,13 +363,17 @@ def find_task(text: str) -> tuple[ObjectEntry, str, str] | None:
     return None
 
 
+PICK_VERBS = {"pick", "grab", "take", "get", "grasp", "lift", "hold"}
+
+
 def find_pick(text: str) -> tuple[ObjectEntry, str] | None:
     """A known object with contact points and the contact point a pick line asks for: "pick up the fork at the neck" -> (fork, neck)."""
     head, at, contact = text.partition(" at ")
     asked = head if at else text
     for entry in mentioned(asked):
         wanted = task_key(asked, entry.name)
-        if entry.contacts and (wanted == "pick" or wanted.startswith("pick_")):
+        verb = wanted.split("_")[0]
+        if entry.contacts and verb in PICK_VERBS:
             return entry, contact.strip()
     return None
 
