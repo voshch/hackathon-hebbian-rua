@@ -1,6 +1,7 @@
 """Target acquisition for any object: close the jaws for the camera, face it, move over a grip point, turn the jaws across the part, re-center."""
 
 import math
+import re
 from base64 import b64decode
 from collections.abc import Awaitable, Callable
 
@@ -312,6 +313,11 @@ async def _verify(
     return ", ".join(off)
 
 
+def kind(reason: str) -> str:
+    """An error with its numbers blanked, so repeats of the same failure compare equal."""
+    return re.sub(r"-?\d+(\.\d+)?", "#", reason)
+
+
 async def align(
     entry: kb.ObjectEntry,
     grip: kb.GripPoint,
@@ -328,7 +334,12 @@ async def align(
     lines = steps(entry, grip, clearance_mm)[3:]
     context = context or f"{conditioning(entry, grip, clearance_mm)}\n\n"
     reason = ""
+    seen: set[str] = set()
     for attempt in range(1, tries + 1):
+        if reason:
+            if kind(reason) in seen:
+                return f"repeated: {reason}"
+            seen.add(kind(reason))
         print(
             f"[locate] align try {attempt}/{tries}"
             + (f": {reason}, re-turning" if reason else ""),

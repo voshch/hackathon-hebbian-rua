@@ -236,6 +236,23 @@ async def hold(agent: Any, target: float) -> str:
     return "the grip did not tighten"
 
 
+RESTARTS = 2
+
+
+async def restarted(attempt: Any, station: Any, lease: Any) -> str:
+    """Run a task attempt, and on a failure reset and restart it, up to RESTARTS times. Empty on success, else the last failure."""
+    reason = ""
+    for run in range(RESTARTS + 1):
+        reason = await attempt()
+        if not reason or run == RESTARTS:
+            return reason
+        print(f"{reason}, resetting and restarting ({run + 1}/{RESTARTS})", flush=True)
+        skill = skills.match("reset")
+        if skill is None or not await skills.run(skill, station, lease):
+            return f"{reason}, and the reset did not complete"
+    return reason
+
+
 async def pick(agent: Any, task: str, entry: kb.ObjectEntry, contact: str) -> None:
     """The general pick: locate over the contact point, then the pick steps."""
     name = entry.name.replace("_", " ")
@@ -257,46 +274,58 @@ async def pick(agent: Any, task: str, entry: kb.ObjectEntry, contact: str) -> No
         flush=True,
     )
     station, lease = agent.context.station, agent.context.lease
-    reason = await locate.locate(
-        entry,
-        grip,
-        station,
-        lease,
-        agent._instruct,
-        agent.context.gemini,
-        approach,
-        pick["align_tries"],
-        _turn(pick),
-    )
-    grabs = 0
-    while not reason:
-        grabs += 1
-        reason, missed = await take(agent, lines, entry, grip)
-        if not reason or not missed or grabs >= pick["grab_tries"]:
-            break
-        print(
-            f"grab try {grabs}/{pick['grab_tries']}: {reason}, back up and re-aligning",
-            flush=True,
+
+    async def find() -> str:
+        return await locate.locate(
+            entry,
+            grip,
+            station,
+            lease,
+            agent._instruct,
+            agent.context.gemini,
+            approach,
+            pick["align_tries"],
+            _turn(pick),
         )
-        for line in ["close gripper fully"] + (
-            [f"up {approach:.0f}mm"] if missed == "low" else []
-        ):
-            skill = skills.match(line)
-            if skill is None or not await skills.run(skill, station, lease):
-                reason = f"could not '{line}' after the missed grab"
+
+    async def attempt() -> str:
+        reason = await find()
+        grabs = 0
+        seen: set[str] = set()
+        while not reason:
+            grabs += 1
+            reason, missed = await take(agent, lines, entry, grip)
+            if not reason or not missed or grabs >= pick["grab_tries"]:
                 break
-        else:
-            reason = await locate.align(
-                entry,
-                grip,
-                station,
-                lease,
-                agent._instruct,
-                agent.context.gemini,
-                approach,
-                pick["align_tries"],
-                turn=_turn(pick),
+            if locate.kind(reason) in seen:
+                return f"repeated: {reason}"
+            seen.add(locate.kind(reason))
+            print(
+                f"grab try {grabs}/{pick['grab_tries']}: {reason}, back up and re-aligning",
+                flush=True,
             )
+            for line in ["close gripper fully"] + (
+                [f"up {approach:.0f}mm"] if missed == "low" else []
+            ):
+                skill = skills.match(line)
+                if skill is None or not await skills.run(skill, station, lease):
+                    reason = f"could not '{line}' after the missed grab"
+                    break
+            else:
+                reason = await locate.align(
+                    entry,
+                    grip,
+                    station,
+                    lease,
+                    agent._instruct,
+                    agent.context.gemini,
+                    approach,
+                    pick["align_tries"],
+                    turn=_turn(pick),
+                )
+        return reason
+
+    reason = await restarted(attempt, station, lease)
     if reason:
         print(f"{reason}, Gemini finishes the task", flush=True)
         await agent._gemini(
@@ -339,17 +368,20 @@ async def place(agent: Any, task: str, entry: kb.ObjectEntry, contact: str) -> N
         f"{'; '.join(lines)}",
         flush=True,
     )
-    reason = await locate.locate(
-        entry,
-        slot,
-        station,
-        lease,
-        agent._instruct,
-        agent.context.gemini,
-        float(config["approach_mm"]),
-        config["align_tries"],
-        {"range_deg": 0},
-    )
+    async def find() -> str:
+        return await locate.locate(
+            entry,
+            slot,
+            station,
+            lease,
+            agent._instruct,
+            agent.context.gemini,
+            float(config["approach_mm"]),
+            config["align_tries"],
+            {"range_deg": 0},
+        )
+
+    reason = await restarted(find, station, lease)
     if reason:
         print(f"{reason}, stopping with the object still held", flush=True)
         return
