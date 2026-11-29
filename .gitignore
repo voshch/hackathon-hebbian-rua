@@ -13,6 +13,7 @@ htmlcov/
 .env.*
 
 data/
+traces/
 *.mcap
 *.mp4
 
