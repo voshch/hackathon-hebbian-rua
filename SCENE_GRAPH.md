@@ -22,7 +22,7 @@ For a step-by-step guide to running it, see [OBSERVE.md](OBSERVE.md).
 | Observe | `src/hackathon/observe.py`, `observe_poses.toml` | Visits the saved camera poses, asks Gemini about each frame, merges the answers into the graph |
 | `hk observe` | `src/hackathon/agents/observe/` | One observe from the command line; `save NAME` stores the arm's current pose |
 | Default agent tool | `src/hackathon/agents/simple/agent.py` | A `scene_graph` tool for Gemini, and a `/scene` command for `hk solve -i` |
-| Racking agent | `src/hackathon/agents/rack_ducanh/` | Observe and choose with the graph, then pick and place through the `teach` agent, keeping what worked (from the racker branch); `watch` keeps rescanning, `scripted` uses the old motions (simulator) |
+| Racking agent | `src/hackathon/agents/rack_ducanh/` | Observe and choose with the graph, then pick and place through the `teach` agent, keeping what worked (from the racker branch); it loops forever, rescanning when nothing is left, `scripted` uses the old motions (simulator) |
 | Real rack | `src/hackathon/real_rack.py` | The white wire rack and wooden plates, measured from photos; finding the rack in camera frames |
 | Place agent slots | `src/hackathon/agents/place/adapters.py` | `--slots-from=teammate` reads the latest observed graph |
 | Ground-truth graph | `hk graph` | The same graph built from the simulator's own state, for comparison |
@@ -193,8 +193,7 @@ acts and learns. Each step:
    failed is dropped (`/drop`) and counts as a failed attempt in the graph.
 
 ```bash
-hk solve rack_ducanh          # rack until nothing is left
-hk solve rack_ducanh watch    # keep looking every 10 s, like racker's idle state
+hk solve rack_ducanh          # rack forever, looking every 10 s when nothing is left
 hk solve rack_ducanh steps=1  # one step, then stop
 ```
 

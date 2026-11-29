@@ -13,11 +13,10 @@ from it; one that failed is dropped (`/drop`) and counts as a failed attempt in 
 graph. Whether something is held: close the gripper fully and see whether RUA
 reports the jaws stopped on it.
 
-    hk solve rack_ducanh            rack until nothing is left (16 steps at most)
-    hk solve rack_ducanh watch      keep looking every 10 s for new things to rack
+    hk solve rack_ducanh            rack forever, looking every 10 s when nothing is left
     hk solve rack_ducanh look       one look, its facts, and the simulator's truth
     hk solve rack_ducanh scripted   the scripted motions instead of teach (simulator)
-    hk solve rack_ducanh steps=2    stop after two steps (default 16)
+    hk solve rack_ducanh steps=2    stop after two steps
 
 Every step is written to the run record: the frames, the decision, the outcome, the
 graph, and, on the simulator, the ground-truth judge (never used to decide).
@@ -111,7 +110,7 @@ class RackDucanh(Teach):
         if "look" in context.args:
             await self._look_only(graph, log)
             return
-        watching = "watch" in context.args
+        watching = not any(arg.startswith("steps=") for arg in context.args)
         limit = next(
             (int(arg[6:]) for arg in context.args if arg.startswith("steps=")),
             MAX_STEPS,
