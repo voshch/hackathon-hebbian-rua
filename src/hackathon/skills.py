@@ -1027,6 +1027,14 @@ class _Kinematics:
 
         return [tuple(self._model.joint(name).range) for name in ARM_JOINTS]
 
+    def collides(self, joints: list[float]) -> bool:
+        """Whether the arm touches itself at these joints."""
+        self._frame(joints)
+        self._mujoco.mj_collision(self._model, self._data)
+        return any(
+            contact.dist < -0.001 for contact in self._data.contact[: self._data.ncon]
+        )
+
     def lowest_body(self, joints: list[float]) -> float:
         """Height of the lowest moving body origin, in the station frame."""
         self._frame(joints)

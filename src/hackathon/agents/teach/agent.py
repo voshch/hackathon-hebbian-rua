@@ -44,6 +44,17 @@ The arm is recorded the whole time: every rest point of the tool and gripper."""
 HELD_OPENING = 0.03
 LIVE = {"contact"}
 GRIP = Path(__file__).with_name("grip.toml")
+PICK = Path(__file__).with_name("pick.toml")
+
+
+def pick_steps(contact: kb.GripPoint) -> list[str]:
+    """The contact point's own steps when it has them, else the general pick from pick.toml."""
+    if contact.steps:
+        return contact.steps
+    general = tomllib.loads(PICK.read_text())["steps"]
+    return [line.format(opening=round(contact.opening * 100)) for line in general]
+
+
 GRIPPER_JOINT = 5
 
 
@@ -109,9 +120,9 @@ class Teach(Simple):
             except RuntimeError as error:
                 print(f"/{word}: {error}", flush=True)
             return
-        match = kb.find_task(task)
-        if match is not None and match[0].tasks[match[1]].grips:
-            await self._pick(task, *match)
+        picking = kb.find_pick(task)
+        if picking is not None:
+            await self._pick(task, *picking)
             return
         self._typed.append(task)
         self._typed_keys.append(len(self._recorder.keys))
@@ -150,12 +161,12 @@ class Teach(Simple):
     async def _instruct(self, line: str) -> bool:
         return await self._gemini(line, [], low=True)
 
-    async def _take(self, grip: kb.GripPoint) -> str:
-        """The grip point's skill lines: compiled action sequences, with closed-loop skills such as contact run live between them. Empty when the jaws hold, else why not."""
+    async def _take(self, lines: list[str]) -> tuple[str, str]:
+        """The pick lines: compiled action sequences, closed-loop skills run live between them. Why not, empty when the jaws hold, and where a missed grab left the jaws: low at the object, high after the lift."""
         station = self.context.station
         key = "real" if self.context.scenario is None else "sim"
         chunks: list[tuple[bool, list[str]]] = []
-        for line in grip.steps:
+        for line in lines:
             skill = skills.match(line)
             live = (skill is not None and skill.name in LIVE) or _closes(skill)
             if live or not chunks or chunks[-1][0]:
@@ -168,19 +179,18 @@ class Teach(Simple):
                 assert skill is not None
                 print(f"live: {chunk[0]}", flush=True)
                 if not await skills.run(skill, station, self.context.lease):
-                    return f"'{chunk[0]}' did not complete"
+                    return f"'{chunk[0]}' did not complete", ""
                 if _closes(skill) and (reason := await self._hold()):
-                    return reason
+                    return reason, "low"
                 continue
             try:
                 request = await skills.sequence(chunk, station, key)
             except ValueError as error:
-                return f"the grip lines do not plan: {error}"
+                return f"the grip lines do not plan: {error}", ""
             outcome = await station.compile_action_sequence(request)
             if isinstance(outcome, ProgramRejected):
-                return "the station rejects the grip lines: " + "; ".join(
-                    item.detail for item in outcome.diagnostics
-                )
+                rejected = "; ".join(item.detail for item in outcome.diagnostics)
+                return f"the station rejects the grip lines: {rejected}", ""
             print(
                 f"compiled {len(request.steps)} steps: {'; '.join(chunk)}", flush=True
             )
@@ -188,11 +198,11 @@ class Teach(Simple):
                 [step.arms[ARM] for step in request.steps]
             )
             if not isinstance(record_.phase, ActionSequenceCompleted):
-                return f"the grip sequence stopped: {record_.phase}"
+                return f"the grip sequence stopped: {record_.phase}", ""
         opening = (await station.arm(ARM).state()).gripper_opening or 0.0
-        if any("close" in line for line in grip.steps) and opening < HELD_OPENING:
-            return f"the jaws closed on nothing ({opening:.2f})"
-        return ""
+        if any("close" in line for line in lines) and opening < HELD_OPENING:
+            return f"the jaws closed on nothing ({opening:.2f})", "high"
+        return "", ""
 
     async def _hold(self) -> str:
         """Wait until a close holds: the opening steady and, when the station reports it, the gripper effort up. Empty when it holds."""
@@ -230,47 +240,81 @@ class Teach(Simple):
         print("grip did not tighten", flush=True)
         return "the grip did not tighten"
 
-    async def _pick(
-        self, task: str, entry: kb.ObjectEntry, name: str, contact: str
-    ) -> None:
-        conditioning = entry.tasks[name]
-        grip = kb.grip_for(conditioning, contact)
+    async def _pick(self, task: str, entry: kb.ObjectEntry, contact: str) -> None:
+        """The general pick: locate over the contact point, then the pick steps."""
+        name = entry.name.replace("_", " ")
+        grip = kb.contact_for(entry, contact)
         if grip is None:
-            known = ", ".join(f"{item.id} ({item.part})" for item in conditioning.grips)
+            known = ", ".join(f"{item.id} ({item.part})" for item in entry.contacts)
             print(
-                f"no contact point '{contact}' on the {entry.name}, known: {known}. "
-                f"Which one? e.g. "
-                f"{'pick up' if conditioning.task == 'pick' else conditioning.task} the "
-                f"{entry.name.replace('_', ' ')} at {conditioning.grips[0].id}",
+                f"no contact point '{contact}' on the {name}, known: {known}. Which "
+                f"one? e.g. pick up the {name} at {entry.contacts[0].id}",
                 flush=True,
             )
             return
+        lines = pick_steps(grip)
+        pick = tomllib.loads(PICK.read_text())
+        approach = float(pick["approach_mm"])
         print(
-            f"'{conditioning.task}' on the {entry.name}: locating {grip.part}",
+            f"picking up the {name} at {grip.id} ({grip.part}): locate, then "
+            f"{'; '.join(lines)}",
             flush=True,
         )
+        station, lease = self.context.station, self.context.lease
         reason = await locate.locate(
             entry,
             grip,
-            self.context.station,
-            self.context.lease,
+            station,
+            lease,
             self._instruct,
             self.context.gemini,
+            approach,
+            pick["align_tries"],
         )
-        reason = reason or await self._take(grip)
+        grabs = 0
+        while not reason:
+            grabs += 1
+            reason, missed = await self._take(lines)
+            if not reason or not missed or grabs >= pick["grab_tries"]:
+                break
+            print(
+                f"grab try {grabs}/{pick['grab_tries']}: {reason}, back up and "
+                "re-aligning",
+                flush=True,
+            )
+            for line in ["close gripper fully"] + (
+                [f"up {approach:.0f}mm"] if missed == "low" else []
+            ):
+                skill = skills.match(line)
+                if skill is None or not await skills.run(skill, station, lease):
+                    reason = f"could not '{line}' after the missed grab"
+                    break
+            else:
+                reason = await locate.align(
+                    entry,
+                    grip,
+                    station,
+                    lease,
+                    self._instruct,
+                    self.context.gemini,
+                    approach,
+                    pick["align_tries"],
+                )
         if reason:
             print(f"{reason}, Gemini finishes the task", flush=True)
             await self._gemini(
-                f"{task}. Locating {grip.part} and taking it with the taught lines "
+                f"{task}. Locating {grip.part} and taking it with the pick steps "
                 f"failed: {reason}. Finish the task from here.",
                 [entry],
             )
             return
         grip.kept += 1
-        conditioning.kept += 1
+        if "pick" in entry.tasks:
+            entry.tasks["pick"].kept += 1
         kb.save(entry)
         print(
-            f"done without Gemini after locating, grip point kept {grip.kept}x",
+            f"done without Gemini after locating, contact point {grip.id} kept "
+            f"{grip.kept}x",
             flush=True,
         )
 
@@ -408,26 +452,27 @@ class Teach(Simple):
         )
         task_name = kb.task_key(task or distilled.task, name).replace("_", " ")
         previous = entry.tasks.get(kb.key(task_name))
-        grips = list(previous.grips) if previous else []
+        grips: list[kb.GripPoint] = []
         if steps:
             same = [
-                grip
-                for grip in grips
-                if grip.id == kb.key(distilled.part_id)
-                or grip.part.lower() == distilled.part.lower()
+                item
+                for item in entry.contacts
+                if item.id == kb.key(distilled.part_id)
+                or item.part.lower() == distilled.part.lower()
             ]
-            grips = [grip for grip in grips if grip not in same]
-            grips.append(
-                kb.GripPoint(
-                    id=kb.key(distilled.part_id),
-                    part=distilled.part,
-                    across=distilled.across,
-                    opening=max(pose.gripper for pose in poses),
-                    steps=steps,
-                    pitfalls=distilled.pitfalls,
-                    kept=same[0].kept + 1 if same else 1,
-                )
+            contact = kb.GripPoint(
+                id=kb.key(distilled.part_id),
+                part=distilled.part,
+                across=distilled.across,
+                opening=max(pose.gripper for pose in poses),
+                pitfalls=distilled.pitfalls,
+                kept=same[0].kept + 1 if same else 1,
             )
+            if steps != pick_steps(contact):
+                contact.steps = steps
+            entry.contacts = [item for item in entry.contacts if item not in same]
+            entry.contacts.append(contact)
+            entry.default_contact = entry.default_contact or contact.id
         conditioning = kb.Conditioning(
             task=task_name,
             mode="guided" if guided else "one-shot",
