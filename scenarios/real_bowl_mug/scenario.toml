@@ -1,0 +1,12 @@
+description = "White mug with a loop handle and an upside-down wooden bowl, placed to replay two grabs demonstrated on the real arm."
+task = "grab"
+success = "the mug lifts by its handle and the bowl lifts by its foot ring"
+mjcf = "props.xml"
+
+[[objects]]
+name = "placemat"
+size = [0.50, 0.60, 0.001]
+rgba = [0.55, 0.56, 0.58, 1.0]
+pos = [0.25, 0.10, 0.0005]
+fixed = true
+collide = false
