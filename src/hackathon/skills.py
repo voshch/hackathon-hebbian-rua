@@ -20,6 +20,7 @@ from hebbian_rua.client.station_client import Lease, StationClient
 from hackathon.rehearse import ARM
 
 KNOWLEDGE = Path(__file__).with_name("skills.toml")
+JOINTS = ("pan", "lift", "elbow", "wrist", "roll")
 
 
 @cache
@@ -31,10 +32,66 @@ def knowledge() -> dict:
 class Skill:
     name: str
     delta: tuple[float, float, float] = (0.0, 0.0, 0.0)
+    value: float = 0.0
+    joint: int = -1
 
 
 def _words(text: str) -> list[str]:
-    return re.findall(r"\d+(?:\.\d+)?|[a-z]+", text.lower())
+    return re.findall(r"[+-]?\d+(?:\.\d+)?|[a-z]+", text.lower())
+
+
+def _number(word: str) -> float | None:
+    return float(word) if re.fullmatch(r"[+-]?\d+(?:\.\d+)?", word) else None
+
+
+def _gripper(words: list[str]) -> Skill | None:
+    gripper = knowledge()["gripper"]
+    action: str | None = None
+    opening: float | None = None
+    for word in words:
+        if word in gripper["open"]:
+            action = "open"
+        elif word in gripper["close"]:
+            action = "close"
+        elif (number := _number(word)) is not None:
+            opening = number / 100 if abs(number) > 1 else number
+        elif word in gripper["amounts"]:
+            opening = gripper["amounts"][word]
+        elif word not in gripper["words"]:
+            return None
+    named = any(word in ("gripper", "jaws", "jaw", "claw") for word in words)
+    if action is None and not (named and opening is not None):
+        return None
+    if opening is None:
+        opening = 0.0 if action == "close" else 1.0
+    elif action == "close" and opening not in (0.0, 1.0):
+        opening = 1.0 - opening
+    return Skill("gripper", value=min(max(opening, 0.0), 1.0))
+
+
+def _joint(words: list[str]) -> Skill | None:
+    joints = knowledge()["joints"]
+    index: int | None = None
+    sign = 1.0
+    size: float | None = None
+    for position, word in enumerate(words):
+        number = _number(word)
+        if word in joints["names"]:
+            index = joints["names"][word]
+        elif number is not None and position and words[position - 1] == "joint":
+            index = int(number) - 1
+        elif number is not None:
+            size = number
+        elif word in joints["directions"]:
+            sign = joints["directions"][word]
+        elif word in joints["amounts"]:
+            size = joints["amounts"][word]
+        elif word not in joints["words"]:
+            return None
+    if index is None or not 0 <= index <= 4:
+        return None
+    degrees = joints["default_degrees"] if size is None else size
+    return Skill("joint", value=math.radians(sign * degrees), joint=index)
 
 
 def _jog(words: list[str]) -> Skill | None:
@@ -46,8 +103,8 @@ def _jog(words: list[str]) -> Skill | None:
     for word in words:
         if word in directions:
             picked.append(directions[word])
-        elif re.fullmatch(r"\d+(?:\.\d+)?", word):
-            number = float(word)
+        elif _number(word) is not None:
+            number = abs(float(word))
         elif word in units and number is not None:
             size = number * units[word]
             number = None
@@ -77,7 +134,7 @@ def match(text: str) -> Skill | None:
     for skill in knowledge()["skills"]:
         if phrase in skill["phrases"]:
             return Skill(skill["name"])
-    return _jog(words)
+    return _gripper(words) or _joint(words) or _jog(words)
 
 
 def _reset_orientation(x: float, y: float, yaw: float) -> GraspOrientation:
@@ -166,6 +223,7 @@ async def run(skill: Skill, station: StationClient, lease: Lease) -> None:
     """Run one skill and print its outcome and where the tool ended."""
     arm = lease.arm(ARM)
     speed = knowledge()["speed"]
+    before = list((await station.arm(ARM).state()).measured_joints)
     target: list[float] | None = None
     if skill.name == "reset":
         position, orientation = await reset_pose(station)
@@ -173,8 +231,12 @@ async def run(skill: Skill, station: StationClient, lease: Lease) -> None:
         result = await arm.move_to_pose(position, orientation, max_joint_speed=speed)
     elif skill.name == "rehome":
         result = await arm.rehome()
-    elif skill.name in ("open", "close"):
-        result = await arm.set_gripper(1.0 if skill.name == "open" else 0.0)
+    elif skill.name == "gripper":
+        result = await arm.set_gripper(skill.value)
+    elif skill.name == "joint":
+        joints = list((await station.arm(ARM).state()).measured_joints)
+        joints[skill.joint] += skill.value
+        result = await arm.move_to_joints(joints, max_joint_speed=speed)
     elif skill.name == "jog":
         tool = (await station.arm(ARM).state()).tool
         if tool is None:
@@ -186,6 +248,13 @@ async def run(skill: Skill, station: StationClient, lease: Lease) -> None:
     else:
         result = None
     state = await station.arm(ARM).state()
+    moved = [
+        f"{name} {math.degrees(after - start):+.0f}"
+        for name, start, after in zip(
+            JOINTS, before, state.measured_joints, strict=True
+        )
+        if abs(math.degrees(after - start)) >= 0.5
+    ]
     where = (
         "" if state.tool is None else f", tool at {_millimeters(state.tool.position)}"
     )
@@ -198,6 +267,10 @@ async def run(skill: Skill, station: StationClient, lease: Lease) -> None:
     else:
         detail = f" {result.detail}" if result.detail else ""
         print(f"{skill.name}: {result.outcome}{detail}{where}", flush=True)
+    if moved:
+        print(f"  joints moved (deg): {', '.join(moved)}", flush=True)
+    if state.gripper_opening is not None and skill.name == "gripper":
+        print(f"  gripper opening {state.gripper_opening:.2f}", flush=True)
 
 
 async def _main() -> None:

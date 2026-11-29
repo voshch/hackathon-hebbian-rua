@@ -30,6 +30,19 @@ backward = [-1, 0, 0]
 backwards = [-1, 0, 0]
 in = [-1, 0, 0]
 
+[gripper]
+open = ["open", "release", "drop", "loosen", "widen", "let"]
+close = ["close", "grip", "grab", "pinch", "squeeze", "clamp", "tighten", "shut"]
+words = ["gripper", "jaws", "jaw", "claw", "the", "a", "go", "please", "to", "up", "it", "set", "percent", "fully", "all", "way", "wide", "now"]
+amounts = { half = 0.5, halfway = 0.5, bit = 0.3, little = 0.3, slightly = 0.3, fully = 1.0, wide = 1.0 }
+
+[joints]
+default_degrees = 10
+words = ["move", "turn", "rotate", "bend", "joint", "the", "a", "by", "go", "please", "deg", "degree", "degrees", "and"]
+names = { base = 0, pan = 0, waist = 0, shoulder = 1, elbow = 2, forearm = 2, wrist = 3, flex = 3, pitch = 3, roll = 4, twist = 4 }
+amounts = { bit = 5, little = 5, slightly = 5, lot = 30 }
+directions = { up = -1, raise = -1, down = 1, lower = 1, left = -1, right = 1, plus = 1, minus = -1, clockwise = 1, counterclockwise = -1 }
+
 [reset]
 y = 0.0
 x = [0.18, 0.20, 0.22, 0.24]
@@ -46,14 +59,6 @@ phrases = ["reset", "reset position", "reset pose", "reset the arm", "reset arm"
 [[skills]]
 name = "rehome"
 phrases = ["rehome", "home", "go home", "rest", "park", "rest pose"]
-
-[[skills]]
-name = "open"
-phrases = ["open", "open gripper", "open the gripper", "open jaws", "release", "let go"]
-
-[[skills]]
-name = "close"
-phrases = ["close", "close gripper", "close the gripper", "close jaws", "grip", "grab"]
 
 [[skills]]
 name = "where"
