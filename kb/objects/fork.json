@@ -1,10 +1,57 @@
 {
  "name": "fork",
  "look": {
-  "description": "A shiny silver metal fork with four tines and a dark brown handle, resting diagonally on a light gray woven placemat.",
-  "feature": "the four-tined head"
+  "description": "A shiny silver metal fork with four tines and a dark brown handle, resting diagonally on a light gray woven placemat."
  },
- "pick": [],
- "place": {},
+ "tasks": {
+  "pick": {
+   "task": "pick",
+   "mode": "guided",
+   "grab": "the joint where the handle meets the metal",
+   "where": "at the transition between the dark brown handle and the silver metal neck",
+   "approach": "straight down from above, with jaws oriented perpendicular to the fork's length",
+   "grip": "open fully, lower to the grasp height, then close fully (0.0)",
+   "checklist": [
+    "Open the gripper fully and hover 31 mm above the grasp spot (50 mm above the table) over the joint where the handle meets the metal, jaws perpendicular to the fork's length.",
+    "Lower straight down 31 mm to the grasp height, 19 mm above the table.",
+    "Close the gripper fully.",
+    "Lift straight up 64 mm (83 mm above the table)."
+   ],
+   "pitfalls": [
+    "Starting too high (100 mm) can be unreachable; hover about 50 mm above the table.",
+    "Closing at table height (6 mm) only reaches 0.28 to 0.32 and holds poorly; close at 19 mm above the table instead.",
+    "Ensure the jaws are perpendicular to the fork before lowering."
+   ],
+   "poses": [
+    {
+     "above_grasp_mm": 30.9,
+     "beside_grasp_mm": 0.0,
+     "above_table_mm": 49.8,
+     "gripper": 1.0
+    },
+    {
+     "above_grasp_mm": 0.0,
+     "beside_grasp_mm": 0.0,
+     "above_table_mm": 18.9,
+     "gripper": 1.0
+    },
+    {
+     "above_grasp_mm": 0.0,
+     "beside_grasp_mm": 0.0,
+     "above_table_mm": 18.9,
+     "gripper": 0.0
+    },
+    {
+     "above_grasp_mm": 63.8,
+     "beside_grasp_mm": 0.0,
+     "above_table_mm": 82.7,
+     "gripper": 0.0
+    }
+   ],
+   "source": "real",
+   "recorded": "2026-11-29T05:35:23",
+   "kept": 1
+  }
+ },
  "notes": []
 }
