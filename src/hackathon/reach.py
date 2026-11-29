@@ -250,8 +250,18 @@ def _plane(goal: Goal, tool: PoseDescription, joints: list[float]) -> Solution |
                     height = kinematics.pose(candidate)[0][2]
                     if height < floor or kinematics.lowest_body(candidate) < 0.02:
                         continue
-                    if found is None or sign * height > sign * found[0]:
-                        found = (height, candidate)
+                    if found is not None and sign * height <= sign * found[0]:
+                        continue
+                    path = [
+                        [
+                            a + part * (b - a)
+                            for a, b in zip(joints, candidate, strict=True)
+                        ]
+                        for part in (0.25, 0.5, 0.75, 1.0)
+                    ]
+                    if any(kinematics.collides(point) for point in path):
+                        continue
+                    found = (height, candidate)
         return found
 
     def span(index: int, count: int) -> list[float]:
