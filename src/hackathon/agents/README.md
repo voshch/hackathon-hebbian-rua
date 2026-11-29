@@ -82,3 +82,9 @@ Both retry timeouts and transient errors.
 - `hackathon.camera`: image pixel to table point through a camera's pose.
 - `hackathon.grasp`: SO-101 grasp geometry and scripted pick and place.
 - `hackathon.check`: simulator ground truth for sorting scenarios.
+- `hackathon.kb`: the shared object knowledge base in `kb/`: per object how to
+  find it, pick solutions, and place solutions per slot, recorded as RUA
+  `action_sequence` calls in the object's frame. `from_anchor` turns one back
+  into base-frame calls for where the object is now, `render` gives the text
+  for a model's context. `hk solve teach -i` records into it, `/help` there
+  lists the commands.
