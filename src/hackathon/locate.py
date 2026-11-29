@@ -32,11 +32,15 @@ type Instruct = Callable[[str], Awaitable[bool]]
 
 
 CLEARANCE_MM = 50.0
+ALIGN_TRIES = 4
 
 
 class Check(BaseModel):
     over: bool
     across: bool
+    jaw_off_degrees: float
+    gap_off_mm: float
+    gap_toward: str
     clearance_mm: float
     reason: str
 
@@ -115,7 +119,11 @@ async def _verify(
         f"straight above {grip.part} of the {entry.name.replace('_', ' ')}, with the "
         f"jaws across {grip.across}. Judge the gap center, not the fixed jaw or any "
         "other part of the gripper. over: whether the gap center is above that "
-        "point. across: whether the jaws are across it. clearance_mm: your "
+        "point. across: whether the jaws are across it. jaw_off_degrees: how many "
+        f"degrees the jaws are off perpendicular to {grip.across}. gap_off_mm: how "
+        "far the gap center is from that point, in mm. gap_toward: which way it is "
+        "off, named by a part of the object or the scene (e.g. toward the tines), "
+        "empty when over. clearance_mm: your "
         "estimate of the gap in mm between the lowest part of the gripper and the "
         f"top of the {entry.name.replace('_', ' ')}. "
         "reason: what is off, empty when both hold."
@@ -148,7 +156,53 @@ async def _verify(
             return f"could not rise to {clearance_mm:.0f} mm above the object"
     if check.over and check.across:
         return ""
-    return check.reason or "the gripper is not over the grip point and across it"
+    off = []
+    if not check.across:
+        off.append(f"jaws {check.jaw_off_degrees:.0f} deg off perpendicular")
+    if not check.over:
+        off.append(f"gap {check.gap_off_mm / 10:.1f} cm {check.gap_toward}".rstrip())
+    if check.reason:
+        off.append(check.reason)
+    return ", ".join(off)
+
+
+async def align(
+    entry: kb.ObjectEntry,
+    grip: kb.GripPoint,
+    station: StationClient,
+    lease: Lease,
+    instruct: Instruct,
+    gemini: Gemini,
+    clearance_mm: float = CLEARANCE_MM,
+    tries: int = ALIGN_TRIES,
+    context: str = "",
+) -> str:
+    """Turn the jaws across the part and re-center the gap, verifying each try and retrying with what was off. Empty on a pass, else what is still off."""
+    lines = steps(entry, grip, clearance_mm)[2:]
+    context = context or f"{conditioning(entry, grip, clearance_mm)}\n\n"
+    reason = ""
+    for attempt in range(1, tries + 1):
+        print(
+            f"[locate] align try {attempt}/{tries}"
+            + (f": {reason}, re-turning" if reason else ""),
+            flush=True,
+        )
+        found = f"The last check found: {reason}. Correct that. " if reason else ""
+        finished = True
+        for line in lines:
+            print(f"[locate] {line}", flush=True)
+            finished = await instruct(f"{context}{found}Instruction: {line}")
+            context = "Next locating step, same conditioning as above.\n"
+            if not finished:
+                break
+        if not finished:
+            reason = "Gemini did not finish the alignment"
+            continue
+        reason = await _verify(entry, grip, station, lease, gemini, clearance_mm)
+        if not reason:
+            print("[locate] aligned over the grip point", flush=True)
+            return ""
+    return f"still misaligned after {tries} tries: {reason}"
 
 
 async def locate(
@@ -159,8 +213,9 @@ async def locate(
     instruct: Instruct,
     gemini: Gemini,
     clearance_mm: float = CLEARANCE_MM,
+    tries: int = ALIGN_TRIES,
 ) -> str:
-    """Put the tool over the grip point with the jaws across the part, clearance_mm above the object. Empty when there, else why not.
+    """Close the jaws, face the object, hover over the grip point, then the alignment loop. Empty when aligned, else why not.
 
     instruct runs one line through Gemini with the robot tools, True when Gemini called finish.
     """
@@ -169,11 +224,11 @@ async def locate(
     if close is None or not await skills.run(close, station, lease):
         return "the jaws did not close for the camera"
     context = f"{conditioning(entry, grip, clearance_mm)}\n\n"
-    for line in steps(entry, grip, clearance_mm):
+    for line in steps(entry, grip, clearance_mm)[:2]:
         print(f"[locate] {line}", flush=True)
         if not await instruct(f"{context}Instruction: {line}"):
             return f"Gemini did not finish '{line}'"
         context = "Next locating step, same conditioning as above.\n"
-    reason = await _verify(entry, grip, station, lease, gemini, clearance_mm)
-    print(f"[locate] {reason or 'over the grip point'}", flush=True)
-    return reason
+    return await align(
+        entry, grip, station, lease, instruct, gemini, clearance_mm, tries, context
+    )

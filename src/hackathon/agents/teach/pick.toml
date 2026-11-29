@@ -1,4 +1,6 @@
 approach_mm = 50
+align_tries = 4
+grab_tries = 3
 steps = [
   "open gripper to {opening}%",
   "down until contact",
