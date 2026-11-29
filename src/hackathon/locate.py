@@ -16,7 +16,11 @@ from hackathon import kb, skills
 from hackathon.gemini import Gemini
 from hackathon.rehearse import ARM
 
+GAP = "the gap between the jaws (the midpoint between both fingertips)"
+NOT_JAW = "not the fixed jaw or any other part of the gripper"
+
 PITFALLS = (
+    f"Put {GAP} directly above the grip point, {NOT_JAW}.",
     "Keep the jaws fully closed while looking, so the wrist camera view stays aligned.",
     "Point the jaws straight down over the grip point before turning them.",
     "Turn the jaws across the part in one move, not in small steps.",
@@ -36,10 +40,10 @@ def steps(entry: kb.ObjectEntry, grip: kb.GripPoint) -> list[str]:
     """The template lines for this object and grip point, in order."""
     return [
         f"turn to face the {entry.name.replace('_', ' ')}",
-        f"position the gripper directly over {grip.part}",
+        f"put {GAP} directly above {grip.part}, {NOT_JAW}",
         f"turn the jaws perpendicular to {grip.across}",
-        f"position the gripper directly over {grip.part} again, the turn moved the "
-        "jaws off it",
+        f"put {GAP} directly above {grip.part} again, {NOT_JAW}: the turn moved "
+        "the jaws off it",
     ]
 
 
@@ -84,9 +88,11 @@ async def _verify(
     ]
     parts.append(
         f"This is the robot's wrist camera, taken with the arm state below.{pose} "
-        f"The gripper should be straight above {grip.part} of the "
-        f"{entry.name.replace('_', ' ')} with the jaws across {grip.across}. over: "
-        "whether it is above that point. across: whether the jaws are across it. "
+        f"The gap between the jaws (the midpoint between both fingertips) should be "
+        f"straight above {grip.part} of the {entry.name.replace('_', ' ')}, with the "
+        f"jaws across {grip.across}. Judge the gap center, not the fixed jaw or any "
+        "other part of the gripper. over: whether the gap center is above that "
+        "point. across: whether the jaws are across it. "
         "reason: what is off, empty when both hold."
     )
     response = await gemini.generate(
