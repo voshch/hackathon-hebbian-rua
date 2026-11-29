@@ -386,6 +386,10 @@ async def locate(
 
     instruct runs one line through Gemini with the robot tools, True when Gemini called finish.
     """
+    neutral = skills.match("roll to neutral")
+    print("[locate] roll to neutral", flush=True)
+    if neutral is None or not await skills.run(neutral, station, lease):
+        return "the wrist did not roll to neutral"
     close = skills.match("close gripper fully")
     print("[locate] close gripper fully", flush=True)
     if close is None or not await skills.run(close, station, lease):
