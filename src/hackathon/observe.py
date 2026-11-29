@@ -7,8 +7,9 @@ goes to Gemini at once, so answers arrive while the arm moves on and goes home:
 
 - items lying on the tray, mat or table: a point each, projected onto the table;
 - plates standing in the rack: a box each, fitted for slot and lean (`hackathon.lean`);
-- on the real rack, when the graph has no slots yet: where loops 1 and 6 stand,
-  which places the rack (`hackathon.real_rack.places`) and measures its pitch.
+- on the real rack, when the graph has no slots yet: which loops each frame sees
+  and where they stand; all frames together place the rack
+  (`hackathon.real_rack.places`) and measure its pitch.
 
 Sightings from several frames are merged (one per item, the one seen most from
 above; one fit per slot, the best one), then matched into the graph, which keeps
@@ -63,7 +64,9 @@ PLANE_Z = {"plate": 0.02, "dish": 0.02, "bowl": 0.04, "cup": 0.06, "other": 0.04
 HANDLE_Z = 0.013
 RACK_MARGIN = 0.01  # sightings this close to a slot, basket or caddy belong to the rack
 FRAME_Z = 0.005  # the real rack's wire frame on the table
-JAWS_FRACTION = 0.25  # the yellow jaws cover about the bottom quarter of a frame
+JAWS_FRACTION = (
+    0.4  # the jaws cover the bottom of a frame: about 25% in sim, 40% on the real arm
+)
 # A plate fit worse than this (pixels of box mismatch) keeps its slot but not its lean.
 MAX_FIT_PX = 20.0
 
@@ -80,11 +83,12 @@ head_degrees: for cutlery, the direction the head points in the image, 0 is the
 right edge, 90 the top edge, from -180 to 180; 0 for everything else."""
 
 LOCATE = """\
-The image shows a white wire plate rack: a frame on the table with six upright wire
-loops and a black cutlery caddy hooked on one end. Loop 1 is the loop nearest the
-caddy, loop 6 the one at the other end. For loop 1 and for loop 6, give the two
-points where its legs meet the frame on the table, [y, x] normalized 0-1000. Leave
-a list empty when that loop is not fully in the image."""
+The image may show a white wire plate rack: a frame on the table with six upright
+wire loops and a black cutlery caddy hooked on one end. Number the loops 1 to 6
+from the caddy end, counting loops that are out of the image or hidden. For every
+loop you can see both legs of, give its number and the two points where its legs
+meet the frame on the table, [y, x] normalized 0-1000. Leave out a loop whose
+number you cannot tell. An empty list when no part of the rack is in the image."""
 
 
 class Seen(BaseModel):
@@ -97,9 +101,13 @@ class Look(BaseModel):
     objects: list[Seen]
 
 
-class Ends(BaseModel):
-    loop_1: list[list[float]]
-    loop_6: list[list[float]]
+class LoopFeet(BaseModel):
+    number: int
+    feet: list[list[float]]
+
+
+class Loops(BaseModel):
+    loops: list[LoopFeet]
 
 
 def latest_graph() -> SceneGraph:
@@ -349,51 +357,80 @@ async def _items(
 async def _place_rack(
     gemini: object, graph: SceneGraph, frames: list[tuple[str, bytes, Camera]]
 ) -> None:
-    """Find the real rack in the frames and give the graph its places. The rack is
-    snapped to the nearest robot axis (places are axis-aligned boxes)."""
+    """Find the real rack from every frame together and give the graph its places.
+    Each frame names the loops it sees; each loop's centre on the table, from any
+    frame, goes into one straight-line fit (`fit_rack`). The rack is snapped to the
+    nearest robot axis (places are axis-aligned boxes)."""
     answers = await asyncio.gather(
         *(
             ask_quickly(
                 gemini,  # type: ignore[arg-type]
                 [types.Part.from_bytes(data=jpeg, mime_type="image/jpeg"), LOCATE],
-                Ends,
+                Loops,
             )
             for _, jpeg, _ in frames
         )
     )
-    for (name, jpeg, camera), ends in zip(frames, answers, strict=True):
-        if len(ends.loop_1) != 2 or len(ends.loop_6) != 2:
-            continue
+    sightings: list[tuple[int, tuple[float, float]]] = []
+    used = []
+    for (name, jpeg, camera), answer in zip(frames, answers, strict=True):
         size = Image.open(io.BytesIO(jpeg)).size
-        centres = [
-            np.mean(
-                [
-                    camera.table_point(
-                        (p[1] / 1000 * size[0], p[0] / 1000 * size[1]), size, FRAME_Z
-                    )
-                    for p in loop
-                ],
-                axis=0,
-            )
-            for loop in (ends.loop_1, ends.loop_6)
-        ]
-        run = centres[1] - centres[0]
-        pitch = float(np.linalg.norm(run)) / (real_rack.LOOPS - 1)
-        heading = math.degrees(math.atan2(run[1], run[0]))
-        snapped = round(heading / 90) * 90
-        axis = (
-            round(math.cos(math.radians(snapped))),
-            round(math.sin(math.radians(snapped))),
-        )
-        graph.places[:] = real_rack.places(tuple(centres[0]), axis)  # type: ignore[arg-type]
-        print(
-            f"  rack ({name}): loop 1 at ({centres[0][0]:.3f}, {centres[0][1]:.3f}),"
-            f" slots along {heading:+.0f} deg (used {snapped:+d}),"
-            f" pitch {pitch * 1000:.0f} mm (calibrated {real_rack.PITCH * 1000:.0f})",
-            flush=True,
-        )
+        before = len(sightings)
+        for loop in answer.loops:
+            if not 1 <= loop.number <= real_rack.LOOPS or len(loop.feet) != 2:
+                continue
+            feet = [
+                camera.table_point(
+                    (p[1] / 1000 * size[0], p[0] / 1000 * size[1]), size, FRAME_Z
+                )
+                for p in loop.feet
+                if len(p) == 2
+            ]
+            if len(feet) == 2:
+                sightings.append((loop.number, tuple(np.mean(feet, axis=0))))
+        if len(sightings) > before:
+            used.append(f"{name} {len(sightings) - before}")
+    fitted = fit_rack(sightings)
+    if fitted is None:
+        print("  rack: fewer than two loops seen in all frames, no slots", flush=True)
         return
-    print("  rack: not found in any frame, no slots in the graph", flush=True)
+    origin, step, spread = fitted
+    pitch = float(np.hypot(*step))
+    heading = math.degrees(math.atan2(step[1], step[0]))
+    snapped = round(heading / 90) * 90
+    axis = (
+        round(math.cos(math.radians(snapped))),
+        round(math.sin(math.radians(snapped))),
+    )
+    graph.places[:] = real_rack.places(origin, axis)  # type: ignore[arg-type]
+    print(
+        f"  rack from {len(sightings)} loop sightings ({', '.join(used)}):"
+        f" loop 1 at ({origin[0]:.3f}, {origin[1]:.3f}),"
+        f" slots along {heading:+.0f} deg (used {snapped:+d}),"
+        f" pitch {pitch * 1000:.0f} mm (calibrated {real_rack.PITCH * 1000:.0f}),"
+        f" loops off the line by {spread * 1000:.0f} mm",
+        flush=True,
+    )
+
+
+def fit_rack(
+    sightings: list[tuple[int, tuple[float, float]]],
+) -> tuple[tuple[float, float], tuple[float, float], float] | None:
+    """Loop 1's centre, the step from one loop to the next, and the RMS distance of
+    the sightings from that line (metres), from (loop number, centre) sightings
+    out of any number of frames: centre = loop 1 + (number - 1) * step. None
+    unless two different loops were seen."""
+    if len({number for number, _ in sightings}) < 2:
+        return None
+    rows, values = [], []
+    for number, (x, y) in sightings:
+        rows += [[1, 0, number - 1, 0], [0, 1, 0, number - 1]]
+        values += [x, y]
+    design, target = np.array(rows, dtype=float), np.array(values)
+    (ox, oy, sx, sy), *_ = np.linalg.lstsq(design, target, rcond=None)
+    residual = design @ np.array([ox, oy, sx, sy]) - target
+    spread = float(np.sqrt(np.mean(residual[0::2] ** 2 + residual[1::2] ** 2)))
+    return (float(ox), float(oy)), (float(sx), float(sy)), spread
 
 
 def _from_above(

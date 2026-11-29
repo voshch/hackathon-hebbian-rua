@@ -5,8 +5,8 @@
 
 [[pose]]
 name = "over_tray"
-note = "saved from the arm on 2026-11-29: low over the tray, camera looking down"
-joints = [0.0, -1.2997, 0.69, 1.6573, -1.5221]
+note = "over the middle of the tray, camera 0.26 m up looking down (raised 8 cm from the pose saved on the arm, which saw one bowl)"
+joints = [0.0, -1.17, 0.29, 1.6, -1.522]
 
 [[pose]]
 name = "tray_left"
@@ -14,6 +14,16 @@ note = "camera 0.29 m up looking down over the left of the tray: cutlery, cups, 
 joints = [-1.0, -1.1, 0.1, 1.6, -1.52]
 
 [[pose]]
+name = "rack"
+note = "estimated from the 2026-11-29 real-arm screencast: the best rack view came 22% of the way from tray_left to front; camera 0.30 m up, panned left of front. Re-save on the arm (hk observe save rack) once checked"
+joints = [-0.714, -1.236, 0.131, 1.6, -1.52]
+
+[[pose]]
 name = "front"
 note = "arm leaned back, camera 0.30 m up behind the tray looking forward 42 deg down at the tray and the rack"
 joints = [0.3, -1.72, 0.24, 1.6, -1.52]
+
+[[pose]]
+name = "right"
+note = "camera 0.29 m up looking down to the right: the right of the tray, the caddy and (in the simulator) the rack"
+joints = [0.8, -1.1, 0.1, 1.6, -1.52]

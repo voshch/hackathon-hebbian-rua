@@ -11,8 +11,8 @@ frame at each, and builds a scene graph from them. The graph holds:
 Agents get the same graph by calling `observe()` from Python. yinasaurus's place
 agent reads it with `--slots-from=teammate`.
 
-One observe with the three saved poses takes about 15 s in the simulator and makes 6
-Gemini calls (gemini-4-hydrogen, about $0.04). observe's own calls run at low thinking; at the
+One observe with three poses took 15 s in the simulator (6 Gemini calls, about
+$0.04). With the five saved now, expect about 20 s and 10 calls (not measured yet). observe's own calls run at low thinking; at the
 model's default thinking the same observe took 110 s.
 
 ## 1. Start a stack
@@ -39,9 +39,11 @@ hk observe poses
 ```
 
 ```text
-over_tray: [0.0, -1.2997, 0.69, 1.6573, -1.5221]
+over_tray: [0.0, -1.17, 0.29, 1.6, -1.522]
 tray_left: [-1.0, -1.1, 0.1, 1.6, -1.52]
+rack: [-0.714, -1.236, 0.131, 1.6, -1.52]
 front: [0.3, -1.72, 0.24, 1.6, -1.52]
+right: [0.8, -1.1, 0.1, 1.6, -1.52]
 ```
 
 The poses live in `src/hackathon/observe_poses.toml` and are visited in file order.
@@ -49,9 +51,11 @@ Joints are radians: pan, shoulder lift, elbow, wrist flex, wrist roll.
 
 | Pose | What it sees |
 |---|---|
-| `over_tray` | low over the tray, camera looking down: the items in the middle of the tray |
+| `over_tray` | camera 0.26 m up over the middle of the tray, looking down, tilted 16° forward (8 cm higher than first saved, which saw a single bowl on the real arm) |
 | `tray_left` | camera 0.29 m up looking down over the left of the tray: cutlery, cups, bowls, the deep bowl in front of the tray |
+| `rack` | estimated from the real-arm screencast of 2026-11-29: the best view of the real rack came 22% of the way from `tray_left` to `front`. Check it on the arm and re-save it with `hk observe save rack` |
 | `front` | arm leaned back, camera 0.30 m up looking forward and down: the far half of the tray and the rack's slots |
+| `right` | camera 0.29 m up looking down to the right: the right of the tray, the caddy and, in the simulator, the rack |
 
 To add or replace a pose, jog the arm to it (the web viewer, `hk solve -i`, or by
 hand on the real arm), then:
@@ -220,13 +224,29 @@ there.
 ## 5. On the real rack
 
 The real rack is the white wire one: six loops, five slots, caddy at the loop 1 end.
-When the graph has no slots yet, observe finds the rack itself:
+When the graph has no slots yet, observe finds the rack itself, from all frames
+together:
+
+1. Gemini names the loops each frame shows, numbered from the caddy end, with where
+   their two legs meet the table.
+2. Every loop's centre, from any frame, goes into one straight-line fit.
+3. The fit gives where loop 1 stands, the direction the slots run, and the pitch.
+
+A frame that shows only part of the rack still counts. In the real-arm screencast of
+2026-11-29, one frame showed loops 4–6 and another loops 2–4, and no single frame
+showed both ends.
 
 ```text
-  rack (<pose>): loop 1 at (<x>, <y>), slots along <heading> deg (used <snapped>), pitch <N> mm (calibrated 29)
+  rack from <n> loop sightings (<pose> <k>, ...): loop 1 at (<x>, <y>), slots along <heading> deg (used <snapped>), pitch <N> mm (calibrated 29), loops off the line by <M> mm
 ```
 
-(Not run on the real arm yet: this is the line's form, not a measured result.)
+(This is the line's form; the fit has not run on the real arm yet.) A large "off the
+line" means frames disagree about the loop numbers or positions.
+
+- **Poses on your table:** the poses were chosen in the simulator, where the rack
+  stands to the right. On the real table in that screencast, the rack sits ahead of
+  the arm, and from `front` it is hidden behind the jaws. Jog the arm until the rack
+  is in the upper part of the wrist view, then `hk observe save front`.
 
 - **Rack direction:** the rack is snapped to the nearest robot axis, because places
   are axis-aligned boxes. Set the rack down square to the robot, with its slots
@@ -245,7 +265,7 @@ When the graph has no slots yet, observe finds the rack itself:
 |---|---|
 | `cannot reach the <pose> pose` | The pose is out of reach or at a joint limit. Re-save it with `hk observe save`. |
 | `no wrist camera, the station has [...]` | Start the stack with a camera whose name ends in `wrist`. |
-| `rack: not found in any frame` | No frame shows both end loops. Add a pose that sees the whole rack. |
+| `rack: fewer than two loops seen in all frames` | The frames together show fewer than two numbered loops. Add or re-save a pose that sees the rack above the jaws. |
 | `lean unknown (box fit N px)` | The plate is mostly hidden, often behind another plate. Its slot still counts as taken. Add a higher rack pose. |
 | Nothing found, extra Gemini calls | Check `hk status`: the stack may be on another scenario, such as `blocks`. |
 | `Gemini: 504` | The model timed out; the call is retried twice. Run again. |
