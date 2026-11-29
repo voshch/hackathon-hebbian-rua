@@ -22,7 +22,7 @@ For a step-by-step guide to running it, see [OBSERVE.md](OBSERVE.md).
 | Observe | `src/hackathon/observe.py`, `observe_poses.toml` | Visits the saved camera poses, asks Gemini about each frame, merges the answers into the graph |
 | `hk observe` | `src/hackathon/agents/observe/` | One observe from the command line; `save NAME` stores the arm's current pose |
 | Default agent tool | `src/hackathon/agents/simple/agent.py` | A `scene_graph` tool for Gemini, and a `/scene` command for `hk solve -i` |
-| Racking agent | `src/hackathon/agents/rack_ducanh/` | Observe, choose, pick, place, recover, in a loop (simulator) |
+| Racking agent | `src/hackathon/agents/rack_ducanh/` | Observe and choose with the graph, then pick and place through the `teach` agent, keeping what worked (from the racker branch); `watch` keeps rescanning, `scripted` uses the old motions (simulator) |
 | Real rack | `src/hackathon/real_rack.py` | The white wire rack and wooden plates, measured from photos; finding the rack in camera frames |
 | Place agent slots | `src/hackathon/agents/place/adapters.py` | `--slots-from=teammate` reads the latest observed graph |
 | Ground-truth graph | `hk graph` | The same graph built from the simulator's own state, for comparison |
@@ -143,11 +143,36 @@ flowchart LR
   - Plates: 128 mm across, 15 mm thick.
   - The ratios between these are measured; the absolute scale rests on one can and
     may be 15% off.
-- **Finding the rack:** on the real arm, the first observe asks Gemini where loops 1
-  and 6 stand. It projects them onto the table, snaps the rack to the nearest robot
-  axis, and prints the measured pitch next to the calibrated one.
+- **Finding the rack:** on the real arm, the first observe asks Gemini which loops
+  each frame shows and where they stand. Every loop's centre on the table, from all
+  frames, goes into one straight-line fit: loop 1's position, the slot direction
+  (snapped to the nearest robot axis) and the pitch. The pitch is printed next to
+  the calibrated one, with how far the loops sit off the fitted line.
 - **Photos:** `python -m hackathon.real_rack <photos>` builds the graph from phone
   photos, which have no camera model. The rack's own loops serve as the ruler there.
+
+### Racking with teach (`rack_ducanh`)
+
+The idea comes from the racker branch: the scene graph decides, and the teach agent
+acts and learns. Each step:
+
+1. **Look:** observe updates the graph.
+2. **Choose:** `next_move` picks the item and its destination: which slot, and the
+   lean a plate needs there.
+3. **Pick:** teach gets the graph's facts as context, then "pick up the <item>". The
+   pick counts if the gripper is closed on something: not shut, not open (racker's
+   check counted an open gripper as holding).
+4. **Place:** "put the <item> in the utensil caddy and release it", "stand the
+   <item> upright in the dish rack and release it", or "set the <item> in the rack
+   basket and release it". One fixed wording per destination type, so a kept place
+   is reused for the next item of that kind.
+5. **Learn:** a pick or place that worked and was new is kept (`/keep`); one that
+   failed is dropped (`/drop`) and counts as a failed attempt in the graph.
+
+```bash
+hk solve rack_ducanh          # rack until nothing is left
+hk solve rack_ducanh watch    # keep looking every 10 s, like racker's idle state
+```
 
 ## How it fits into `hk solve`
 
@@ -214,9 +239,13 @@ and the lean barely shows.
   `hk observe save rack` at (0.9, −0.29, −0.84, 1.6, −1.57).
 - **Default agent's own moves:** when Gemini moves things with RUA's tools, the graph
   learns the result at its next `scene_graph` call: a moved item shows as `missing`
-  from its old place. `rack_ducanh` updates the
-  graph itself, but its plate and bowl motions (from `dish_shiny`) still trip in the
-  simulator.
+  from its old place.
+- **`rack_ducanh` with teach:** not run live yet (the stack's lease was in use).
+  Each move gives teach a fixed instruction per destination ("pick up the fork",
+  "put the fork in the utensil caddy and release it"). The graph's positions and the
+  needed lean go along as context. What worked and was new is kept with `/keep`.
+  The scripted plate and bowl motions (`scripted`, from `dish_shiny`) still trip in
+  the simulator.
 - **Caddy and baskets unchecked:** items the arm drops in the caddy or a basket are
   believed. The camera does not look inside them; only standing plates are
   rechecked each look.

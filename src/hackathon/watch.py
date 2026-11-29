@@ -52,7 +52,12 @@ class _Tee:
 
 @contextmanager
 def teed(path: Path) -> Iterator[None]:
-    """Copy stdout and stderr into path for as long as the block runs."""
+    """Copy stdout and stderr into path for as long as the block runs. Inside another
+    teed block (an agent built on another agent) it adds nothing: lines are already
+    copied once."""
+    if isinstance(sys.stdout, _Tee):
+        yield
+        return
     with path.open("a", buffering=1) as log:
         out, err = sys.stdout, sys.stderr
         sys.stdout, sys.stderr = _Tee(out, log), _Tee(err, log)

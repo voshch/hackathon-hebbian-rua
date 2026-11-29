@@ -1,22 +1,36 @@
-"""Rack the dish_rack scene through the scene graph: look, choose, act, check, recover.
+"""Rack the table through the scene graph: look, choose, act, check, learn.
 
 Each step starts with `hackathon.observe.observe()`, the same look `hk observe`
 runs: the arm visits the saved camera poses, the wrist frames go to Gemini, and the
-scene graph merges what they show (items on the tray, plates standing in the rack
-with their lean) into what it already knows. Items set down in the rack are not
-re-observed from above; the graph remembers where they went. The graph then names
-the next item and its place, and the motion is dish_shiny's: the handle grasp and
-caddy drop for cutlery, the rim pinch and set-down for the plate and bowls.
+scene graph merges what they show into what it already knows. The graph names the
+next item and its destination (which slot, and which lean the plate needs there).
+
+The arm acts through the teach agent, as the racker branch does: "pick up the
+fork", then "put the fork in the utensil caddy and release it", with the graph's
+positions and needed lean given to Gemini as context. A pick or place that worked
+and was not yet known is kept in the knowledge base (`/keep`), so the next one runs
+from it; one that failed is dropped (`/drop`) and counts as a failed attempt in the
+graph. The gripper's opening says whether something is held: closed on an object,
+not fully closed and not open.
+
+    hk solve rack_ducanh            rack until nothing is left (16 steps at most)
+    hk solve rack_ducanh watch      keep looking every 10 s for new things to rack
+    hk solve rack_ducanh look       one look, its facts, and the simulator's truth
+    hk solve rack_ducanh scripted   the scripted motions instead of teach (simulator)
 
 Every step is written to the run record: the frames, the decision, the outcome, the
 graph, and, on the simulator, the ground-truth judge (never used to decide).
 """
 
+import asyncio
 import json
 import time
 from pathlib import Path
 
-from hackathon.agent import Agent
+from google.genai import types
+
+from hackathon import kb
+from hackathon.agent import Context
 from hackathon.agents.dish_shiny.dish_rack import (
     DEFAULTS,
     EffortLimit,
@@ -29,6 +43,7 @@ from hackathon.agents.dish_shiny.dish_rack import (
 from hackathon.agents.dish_shiny.dish_rack import Item as Dish
 from hackathon.agents.dish_shiny.plan import reach_reason
 from hackathon.agents.rack_ducanh import cutlery
+from hackathon.agents.teach.agent import Teach
 from hackathon.observe import ON_TABLE_Z, observe
 from hackathon.rehearse import ARM
 from hackathon.scene_graph import (
@@ -42,6 +57,17 @@ from hackathon.scene_graph import (
 from hackathon.watch import teed
 
 MAX_STEPS = 16
+SCAN_INTERVAL_SECONDS = 10.0  # watch mode: time between looks when nothing is left
+# Gripper opening (0 closed, 1 open) that means something is held: closed on it.
+HELD = (0.02, 0.6)
+# One wording per kind of destination: a kept place is filed under its words, so a
+# fixed wording lets the next item of that kind reuse it. Where exactly goes to
+# Gemini as context instead.
+PUT = {
+    "caddy": "put the {name} in the utensil caddy and release it",
+    "slot": "stand the {name} upright in the dish rack and release it",
+    "basket": "set the {name} in the rack basket and release it",
+}
 # Diameter and thickness of plates that stand in the rack: the thin wooden plates
 # (140 x 8 mm in dish_rack_lean); the real ones are in real_rack.
 STANDING_PLATE = (0.140, 0.008)
@@ -52,39 +78,48 @@ SHAPES = {
 }
 
 
-class RackDucanh(Agent):
-    """Scene graph decides, dish_shiny's motions act, a fresh look after every move."""
+class RackDucanh(Teach):
+    """Scene graph decides, teach acts and learns, a fresh look after every move."""
 
     model = "gemini-4-hydrogen"
 
-    async def solve(self, task: str) -> None:
-        with teed(self.context.record / "output.log"):  # what hk watch shows
-            await self._solve(task)
+    def __init__(self, context: Context) -> None:
+        super().__init__(context)
+        scenario = context.scenario
+        self._sim = scenario is not None and scenario.name.startswith("dish_rack")
+        # One graph per session: in hk solve -i it remembers across lines. On the
+        # real rack the first look finds the rack and fills in its places.
+        self._graph = SceneGraph(dish_rack_places(scenario) if self._sim else [])  # type: ignore[arg-type]
+        self._steps = 0
+        self._hand = context.lease.arm(ARM)
+        self._scripted = "scripted" in context.args
 
-    async def _solve(self, task: str) -> None:
+    async def solve(self, task: str) -> None:
+        if task.startswith("/"):  # teach's own commands: /keep, /drop, /show, /help
+            await super().solve(task)
+            return
+        with teed(self.context.record / "output.log"):  # what hk watch shows
+            await self._rack()
+
+    async def _rack(self) -> None:
         context = self.context
-        if context.scenario is None or not context.scenario.name.startswith(
-            "dish_rack"
-        ):
-            raise RuntimeError(
-                "rack_ducanh runs on the dish_rack simulation: hk scenario dish_rack"
-            )
-        # One graph per session: in hk solve -i it remembers across lines.
-        if getattr(self, "_graph", None) is None:
-            self._graph = SceneGraph(dish_rack_places(context.scenario))
-            self._steps = 0
-        graph = self._graph
-        hand = context.lease.arm(ARM)
-        self._hand = hand
+        if self._scripted and not self._sim:
+            raise RuntimeError("the scripted motions run on the dish_rack simulation")
+        graph, hand = self._graph, self._hand
         log = context.record / "steps.jsonl"
         started = time.monotonic()
         if "look" in context.args:
             await self._look_only(graph, log)
             return
-        for step in range(self._steps + 1, self._steps + MAX_STEPS + 1):
-            self._steps = step
+        watching = "watch" in context.args
+        last = self._steps + MAX_STEPS
+        while watching or self._steps < last:
+            self._steps += 1
+            step = self._steps
             frame = await self._look(graph, step)
-            move = graph.next_move(self._reach)
+            move = graph.next_move(
+                self._reach if self._scripted else self._reach_anything
+            )
             entry: dict[str, object] = {
                 "step": step,
                 "frame": frame,
@@ -96,24 +131,36 @@ class RackDucanh(Agent):
             }
             if move is None:
                 entry |= {
-                    "outcome": "stop",
+                    "outcome": "wait" if watching else "stop",
                     "truth": self._judge(),
                     "seconds": time.monotonic() - started,
                 }
                 _append(log, entry)
                 left = ", ".join(entry["unmet"]) or "nothing"  # type: ignore[arg-type]
-                print(f"step {step}: nothing left to move (unmet: {left})", flush=True)
-                return
+                if not watching:
+                    print(
+                        f"step {step}: nothing left to move (unmet: {left})", flush=True
+                    )
+                    return
+                print(
+                    f"step {step}: nothing to move (unmet: {left}), looking again in"
+                    f" {SCAN_INTERVAL_SECONDS:.0f} s",
+                    flush=True,
+                )
+                await asyncio.sleep(SCAN_INTERVAL_SECONDS)
+                continue
             item, place = move
             print(f"step {step}: {item} -> {place.name}", flush=True)
-            outcome = await self._act(graph, hand, item, place)
+            if self._scripted:
+                outcome = await self._act(graph, hand, item, place)
+            else:
+                outcome = await self._act_taught(graph, item, place)
             if outcome == "ok":
                 graph.placed(item.id, place, upright=item.kind == "dish")
             else:
                 graph.failed(item.id)
-                await recover(
-                    context.station, hand, ARM, stuck=outcome == "effort_limit"
-                )
+                if outcome == "effort_limit":
+                    await recover(context.station, hand, ARM, stuck=True)
                 await hand.set_gripper(0.8)
             print(f"  {outcome}", flush=True)
             await self._home(hand)
@@ -126,6 +173,63 @@ class RackDucanh(Agent):
             _append(log, entry)
         print(f"stopped after {MAX_STEPS} steps", flush=True)
 
+    async def _act_taught(self, graph: SceneGraph, item: Item, place: Place) -> str:
+        """Pick and place through teach, as the racker branch does; keep what worked
+        and was new, drop what failed. Returns ok or why not."""
+        name = spoken(item)
+        pick = f"pick up the {name}"
+        await self._fresh_turn(where_to(graph, item, place))
+        known_pick = self._knows(name, pick)
+        print(f"  teach: {pick!r}{' (known)' if known_pick else ''}", flush=True)
+        await Teach.solve(self, pick)
+        if not await self._holding():
+            await Teach.solve(self, "/drop")
+            return "nothing held after the pick"
+        graph.picked(item.id)
+        await Teach.solve(self, "/drop" if known_pick else f"/keep {pick}")
+
+        put = PUT[place.group].format(name=name)
+        await self._fresh_turn(where_to(graph, item, place))
+        known_put = self._knows(name, put)
+        print(f"  teach: {put!r}{' (known)' if known_put else ''}", flush=True)
+        await Teach.solve(self, put)
+        if await self._holding():
+            await Teach.solve(self, "/drop")
+            return "still holding after the place"
+        await Teach.solve(self, "/drop" if known_put else f"/keep {put}")
+        return "ok"
+
+    async def _fresh_turn(self, context: str) -> None:
+        """Forget teach's steps and Gemini's chat so far, then give Gemini what the
+        scene graph knows about this move."""
+        await Teach.solve(self, "/drop")
+        self._history.clear()
+        self._latest_view = None
+        self._revisions = {}
+        self._history.append(
+            types.Content(role="user", parts=[types.Part.from_text(text=context)])
+        )
+
+    def _knows(self, name: str, task: str) -> bool:
+        """Whether the knowledge base already holds this task for this object."""
+        entry = kb.load_object(kb.key(name))
+        if entry is None:
+            return False
+        return kb.key(kb.task_key(task, entry.name).replace("_", " ")) in entry.tasks
+
+    async def _holding(self) -> bool:
+        """Something is held: the gripper closed on it, neither shut nor open."""
+        opening = (await self.context.station.arm(ARM).state()).gripper_opening
+        return opening is not None and HELD[0] < opening < HELD[1]
+
+    def _reach_anything(self, item: Item, place: Place) -> str:
+        """Why the arm cannot reach the item or its destination, "" when it can."""
+        reasons = (
+            reach_reason(item.x, item.y, "pick"),
+            reach_reason(place.x, place.y, "set-down"),
+        )
+        return "; ".join(reason for reason in reasons if reason)
+
     async def _look_only(self, graph: SceneGraph, log: Path) -> None:
         """`hk solve rack_ducanh look`: one look, what the graph decides from it, and
         on the simulator the same facts from ground truth beside it. No motion."""
@@ -137,7 +241,11 @@ class RackDucanh(Agent):
             flush=True,
         )
         truth = self._truth_graph()
-        known = [f"{r}({s}, {o})" for r, s, o in truth.relations() if r in rack]
+        known = [
+            f"{r}({s}, {o})"
+            for r, s, o in (truth.relations() if truth else [])
+            if r in rack
+        ]
         print(
             "simulator truth:\n  " + "\n  ".join(known or ["no leaning plates"]),
             flush=True,
@@ -161,7 +269,7 @@ class RackDucanh(Agent):
             self.context,
             graph,
             step,
-            STANDING_PLATE,
+            STANDING_PLATE if self._sim else None,
             home=lambda: self._home(self._hand),
         )
         return frames[-1]
@@ -245,19 +353,64 @@ class RackDucanh(Agent):
         if not rehomed.completed:
             raise RuntimeError(f"cannot get home: {rehomed.detail}")
 
-    def _truth_graph(self) -> SceneGraph:
+    def _truth_graph(self) -> SceneGraph | None:
         """The simulator's ground truth as a graph, for the record only."""
         from hackathon.service import objects_file
 
+        if not self._sim:
+            return None
         record = json.loads(objects_file().read_text())
         return from_ground_truth(self.context.scenario, record)  # type: ignore[arg-type]
 
     def _judge(self) -> dict[str, bool]:
         """Ground truth per body: is it where the goal wants it."""
         truth = self._truth_graph()
+        if truth is None:
+            return {}
         return {item.id: truth.satisfied(item) for item in truth.items.values()}
 
 
 def _append(path: Path, entry: dict[str, object]) -> None:
     with path.open("a") as out:
         out.write(json.dumps(entry) + "\n")
+
+
+def spoken(item: Item) -> str:
+    """What to call the item to teach and Gemini (and the knowledge base's name)."""
+    if item.kind == "dish":
+        return "plate"
+    if item.kind == "bowl":
+        return f"{item.variant} bowl".strip()
+    if item.kind == "cup":
+        return "mug" if item.variant == "handle" else "cup"
+    if item.kind == "spoon" and item.variant == "tea":
+        return "teaspoon"
+    return item.kind
+
+
+def where_to(graph: SceneGraph, item: Item, place: Place) -> str:
+    """The scene graph's facts for one move, as context for Gemini: where the item
+    is, where it goes, and for a plate slot the lean the plate must take."""
+    lines = [
+        "Scene graph (positions in metres, robot base frame):",
+        f"- the {spoken(item)} to move is at ({item.x:.3f}, {item.y:.3f}),"
+        f" heading {item.yaw:.0f} deg",
+        f"- it goes to {place.name} centred at ({place.x:.3f}, {place.y:.3f},"
+        f" {place.surface + 0.01:.3f}), {place.size_x * 1000:.0f} x"
+        f" {place.size_y * 1000:.0f} mm",
+    ]
+    needed = graph.lean_needed(place) if place.group == "slot" else 0
+    if needed:
+        side = "the next slot" if needed > 0 else "the previous slot"
+        lines.append(
+            f"- a plate in {place.name} must lean toward {side}: a plate beside it"
+            " already leans into it"
+        )
+    others = [
+        f"{fact[1]} {fact[2]}"
+        for fact in graph.relations()
+        if fact[0] in ("leans_toward", "overhangs") and fact[1] != item.id
+    ]
+    if others:
+        lines.append("- plates already in the rack: " + "; ".join(others))
+    return "\n".join(lines)
