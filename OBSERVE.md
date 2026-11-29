@@ -11,8 +11,9 @@ frame at each, and builds a scene graph from them. The graph holds:
 Agents get the same graph by calling `observe()` from Python. yinasaurus's place
 agent reads it with `--slots-from=teammate`.
 
-One observe with two poses takes about 12 s and makes 4 Gemini calls
-(gemini-4-hydrogen, about $0.03).
+One observe with two poses takes about 10 s and makes 4 Gemini calls
+(gemini-4-hydrogen, about $0.03). observe's own calls run at low thinking; at the
+model's default thinking the same observe took 110 s.
 
 ## 1. Start a stack
 

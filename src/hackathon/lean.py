@@ -221,6 +221,27 @@ def as_item(
 
 # From the robot camera: Gemini boxes the standing plates, the fit does the rest.
 
+
+async def ask_quickly[T: BaseModel](
+    gemini: Gemini, contents: list[object], schema: type[T]
+) -> T:
+    """Gemini's answer parsed into schema, at low thinking: perception questions
+    answer in seconds instead of a minute or more at the model's default."""
+    response = await gemini.generate(
+        contents,
+        types.GenerateContentConfig(
+            response_mime_type="application/json",
+            response_schema=schema,
+            thinking_config=types.ThinkingConfig(
+                thinking_level=types.ThinkingLevel.LOW
+            ),
+        ),
+    )
+    if not isinstance(response.parsed, schema):
+        raise RuntimeError(f"Gemini returned no {schema.__name__}: {response.text}")
+    return response.parsed
+
+
 REMEMBERED_SLACK_PX = 3.0
 PROMPT = """\
 The image looks down at a dish drying rack from above. List every plate or dish
@@ -249,8 +270,10 @@ async def standing_plates(
     their lean. A slot the graph remembers a dish in wins over another slot that fits
     only marginally better: from above, a plate behind its neighbour is half hidden."""
     size = Image.open(io.BytesIO(jpeg)).size
-    seen = await gemini.ask(
-        [types.Part.from_bytes(data=jpeg, mime_type="image/jpeg"), PROMPT], _Boxes
+    seen = await ask_quickly(
+        gemini,
+        [types.Part.from_bytes(data=jpeg, mime_type="image/jpeg"), PROMPT],
+        _Boxes,
     )
     slots, axis = graph.slots(), graph.slot_axis()
     if axis is None:
