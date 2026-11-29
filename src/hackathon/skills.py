@@ -123,6 +123,7 @@ def _gripper(words: list[str]) -> Skill | None:
     gripper = knowledge()["gripper"]
     action: str | None = None
     opening: float | None = None
+    amount: float | None = None
     for word in words:
         if word in gripper["open"]:
             action = "open"
@@ -131,15 +132,22 @@ def _gripper(words: list[str]) -> Skill | None:
         elif (number := _number(word)) is not None:
             opening = number / 100 if abs(number) > 1 else number
         elif word in gripper["amounts"]:
-            opening = gripper["amounts"][word]
+            amount = gripper["amounts"][word]
         elif word not in gripper["words"]:
             return None
     named = any(word in ("gripper", "jaws", "jaw", "claw") for word in words)
-    if action is None and not (named and opening is not None):
+    if action is None and not (named and (opening is not None or amount is not None)):
         return None
+    if opening is None and amount is not None:
+        opening = 1.0 - amount if action == "close" else amount
     if opening is None:
         opening = 0.0 if action == "close" else 1.0
-    elif action == "close" and opening not in (0.0, 1.0):
+    elif (
+        action == "close"
+        and opening not in (0.0, 1.0)
+        and amount is None
+        and "to" not in words
+    ):
         opening = 1.0 - opening
     return Skill("gripper", value=min(max(opening, 0.0), 1.0))
 
