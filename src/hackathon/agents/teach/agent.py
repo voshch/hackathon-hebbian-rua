@@ -1,27 +1,19 @@
 """Teach by doing: keep what worked as conditioning per object and task, from one shot or guided steps."""
 
-import asyncio
+import importlib
 import json
-import time
-import tomllib
 from collections.abc import Awaitable, Callable
 from datetime import datetime
-from pathlib import Path
 from typing import Any
 
 from google.genai import types
-from hebbian_rua.client.contract.station_api import (
-    ActionSequenceCompleted,
-    ProgramRejected,
-)
 from pydantic import BaseModel
 
-from hackathon import kb, locate, skills
+from hackathon import kb, locate
 from hackathon.agent import Context
 from hackathon.agents.simple.agent import Simple
-from hackathon.agents.teach import record
+from hackathon.agents.teach import record, runner
 from hackathon.agents.teach.look import Wrist
-from hackathon.rehearse import ARM
 from hackathon.settings import data_directory
 
 HELP = """\
@@ -40,31 +32,6 @@ pick up the fork [at the neck]
 /drop              forget the steps so far and start over
 /show [OBJECT]     the knowledge base, or one object
 The arm is recorded the whole time: every rest point of the tool and gripper."""
-
-HELD_OPENING = 0.03
-LIVE = {"contact"}
-GRIP = Path(__file__).with_name("grip.toml")
-PICK = Path(__file__).with_name("pick.toml")
-
-
-def pick_steps(contact: kb.GripPoint) -> list[str]:
-    """The contact point's own steps when it has them, else the general pick from pick.toml."""
-    if contact.steps:
-        return contact.steps
-    general = tomllib.loads(PICK.read_text())["steps"]
-    return [line.format(opening=round(contact.opening * 100)) for line in general]
-
-
-GRIPPER_JOINT = 5
-
-
-def _closes(skill: skills.Skill | None) -> bool:
-    if skill is None:
-        return False
-    if skill.name == "gripper":
-        return skill.value <= 0.05
-    return skill.name == "gripper_step" and skill.value < 0
-
 
 TRANSCRIPT_LINES = 40
 TRANSCRIPT_CHARACTERS = 300
@@ -161,162 +128,10 @@ class Teach(Simple):
     async def _instruct(self, line: str) -> bool:
         return await self._gemini(line, [], low=True)
 
-    async def _take(self, lines: list[str]) -> tuple[str, str]:
-        """The pick lines: compiled action sequences, closed-loop skills run live between them. Why not, empty when the jaws hold, and where a missed grab left the jaws: low at the object, high after the lift."""
-        station = self.context.station
-        key = "real" if self.context.scenario is None else "sim"
-        chunks: list[tuple[bool, list[str]]] = []
-        for line in lines:
-            skill = skills.match(line)
-            live = (skill is not None and skill.name in LIVE) or _closes(skill)
-            if live or not chunks or chunks[-1][0]:
-                chunks.append((live, [line]))
-            else:
-                chunks[-1][1].append(line)
-        for live, chunk in chunks:
-            if live:
-                skill = skills.match(chunk[0])
-                assert skill is not None
-                print(f"live: {chunk[0]}", flush=True)
-                if not await skills.run(skill, station, self.context.lease):
-                    return f"'{chunk[0]}' did not complete", ""
-                if _closes(skill) and (reason := await self._hold()):
-                    return reason, "low"
-                continue
-            try:
-                request = await skills.sequence(chunk, station, key)
-            except ValueError as error:
-                return f"the grip lines do not plan: {error}", ""
-            outcome = await station.compile_action_sequence(request)
-            if isinstance(outcome, ProgramRejected):
-                rejected = "; ".join(item.detail for item in outcome.diagnostics)
-                return f"the station rejects the grip lines: {rejected}", ""
-            print(
-                f"compiled {len(request.steps)} steps: {'; '.join(chunk)}", flush=True
-            )
-            record_ = await self.context.lease.arm(ARM).run_action_sequence(
-                [step.arms[ARM] for step in request.steps]
-            )
-            if not isinstance(record_.phase, ActionSequenceCompleted):
-                return f"the grip sequence stopped: {record_.phase}", ""
-        opening = (await station.arm(ARM).state()).gripper_opening or 0.0
-        if any("close" in line for line in lines) and opening < HELD_OPENING:
-            return f"the jaws closed on nothing ({opening:.2f})", "high"
-        return "", ""
-
-    async def _hold(self) -> str:
-        """Wait until a close holds: the opening steady and, when the station reports it, the gripper effort up. Empty when it holds."""
-        hold = tomllib.loads(GRIP.read_text())["hold"]
-        arm = self.context.station.arm(ARM)
-        openings: list[float] = []
-        since: float | None = None
-        start = time.monotonic()
-        while time.monotonic() - start < hold["timeout_seconds"]:
-            state = await arm.state()
-            opening = state.gripper_opening or 0.0
-            openings.append(opening)
-            efforts = state.measured_joint_efforts
-            effort = efforts[GRIPPER_JOINT] if len(efforts) > GRIPPER_JOINT else None
-            recent = openings[-hold["steady_samples"] :]
-            steady = (
-                len(recent) == hold["steady_samples"]
-                and max(recent) - min(recent) < hold["steady_opening"]
-            )
-            strong = (
-                effort is None
-                or not hold["min_effort_percent"]
-                or abs(effort) >= hold["min_effort_percent"]
-            )
-            now = time.monotonic()
-            if steady and strong:
-                since = since or now
-                if now - since >= hold["hold_seconds"]:
-                    shown = "n/a" if effort is None else f"{effort:.0f}"
-                    print(f"grip holding at {opening:.2f}, effort {shown}", flush=True)
-                    return ""
-            else:
-                since = None
-            await asyncio.sleep(1 / hold["rate_hz"])
-        print("grip did not tighten", flush=True)
-        return "the grip did not tighten"
-
     async def _pick(self, task: str, entry: kb.ObjectEntry, contact: str) -> None:
-        """The general pick: locate over the contact point, then the pick steps."""
-        name = entry.name.replace("_", " ")
-        grip = kb.contact_for(entry, contact)
-        if grip is None:
-            known = ", ".join(f"{item.id} ({item.part})" for item in entry.contacts)
-            print(
-                f"no contact point '{contact}' on the {name}, known: {known}. Which "
-                f"one? e.g. pick up the {name} at {entry.contacts[0].id}",
-                flush=True,
-            )
-            return
-        lines = pick_steps(grip)
-        pick = tomllib.loads(PICK.read_text())
-        approach = float(pick["approach_mm"])
-        print(
-            f"picking up the {name} at {grip.id} ({grip.part}): locate, then "
-            f"{'; '.join(lines)}",
-            flush=True,
-        )
-        station, lease = self.context.station, self.context.lease
-        reason = await locate.locate(
-            entry,
-            grip,
-            station,
-            lease,
-            self._instruct,
-            self.context.gemini,
-            approach,
-            pick["align_tries"],
-        )
-        grabs = 0
-        while not reason:
-            grabs += 1
-            reason, missed = await self._take(lines)
-            if not reason or not missed or grabs >= pick["grab_tries"]:
-                break
-            print(
-                f"grab try {grabs}/{pick['grab_tries']}: {reason}, back up and "
-                "re-aligning",
-                flush=True,
-            )
-            for line in ["close gripper fully"] + (
-                [f"up {approach:.0f}mm"] if missed == "low" else []
-            ):
-                skill = skills.match(line)
-                if skill is None or not await skills.run(skill, station, lease):
-                    reason = f"could not '{line}' after the missed grab"
-                    break
-            else:
-                reason = await locate.align(
-                    entry,
-                    grip,
-                    station,
-                    lease,
-                    self._instruct,
-                    self.context.gemini,
-                    approach,
-                    pick["align_tries"],
-                )
-        if reason:
-            print(f"{reason}, Gemini finishes the task", flush=True)
-            await self._gemini(
-                f"{task}. Locating {grip.part} and taking it with the pick steps "
-                f"failed: {reason}. Finish the task from here.",
-                [entry],
-            )
-            return
-        grip.kept += 1
-        if "pick" in entry.tasks:
-            entry.tasks["pick"].kept += 1
-        kb.save(entry)
-        print(
-            f"done without Gemini after locating, contact point {grip.id} kept "
-            f"{grip.kept}x",
-            flush=True,
-        )
+        importlib.reload(locate)
+        importlib.reload(runner)
+        await runner.pick(self, task, entry, contact)
 
     def _transcript(self) -> list[dict[str, Any]]:
         path = self.context.record / "transcript.jsonl"
@@ -468,7 +283,7 @@ class Teach(Simple):
                 pitfalls=distilled.pitfalls,
                 kept=same[0].kept + 1 if same else 1,
             )
-            if steps != pick_steps(contact):
+            if steps != runner.pick_steps(contact):
                 contact.steps = steps
             entry.contacts = [item for item in entry.contacts if item not in same]
             entry.contacts.append(contact)

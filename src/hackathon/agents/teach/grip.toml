@@ -4,5 +4,6 @@ steady_opening = 0.005
 steady_samples = 3
 hold_seconds = 1.0
 timeout_seconds = 2.0
+recommand_seconds = 1.5
 # percent of rated load, 0 = do not check effort
 min_effort_percent = 5.0
