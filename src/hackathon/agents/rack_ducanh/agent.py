@@ -63,7 +63,7 @@ CLOSE_SPEED = 0.4  # rad/s for the closing that checks whether something is held
 # fixed wording lets the next item of that kind reuse it. Where exactly goes to
 # Gemini as context instead.
 PUT = {
-    "caddy": "put the {name} in the utensil caddy and release it",
+    "caddy": "put the {name} in the purple-rimmed cup",
     "slot": "put the {name} in the dish rack",
     "basket": "put the {name} in the drying spot",
 }
@@ -125,10 +125,8 @@ class RackDucanh(Teach):
             except Exception as error:
                 if not watching:
                     raise
-                print(f"step {step}: look failed ({error}), again in"
-                      f" {SCAN_INTERVAL_SECONDS:.0f} s", flush=True)
-                await asyncio.sleep(SCAN_INTERVAL_SECONDS)
-                continue
+                print(f"step {step}: look failed ({error})", flush=True)
+                frame = None
             move = graph.next_move(
                 self._reach if self._scripted else self._reach_anything
             )
@@ -141,6 +139,24 @@ class RackDucanh(Teach):
                 "move": None if move is None else [move[0].id, move[1].name],
                 "blocked": {i.id: i.blocked for i in graph.items.values() if i.blocked},
             }
+            if move is None and not self._scripted:
+                print(f"step {step}: no rack move, picking the fork anyway", flush=True)
+                try:
+                    outcome = await self._fork_to_cup()
+                except Exception as error:
+                    if not watching:
+                        raise
+                    outcome = f"error: {error}"
+                print(f"  {outcome}", flush=True)
+                try:
+                    await self._home(hand)
+                except Exception as error:
+                    if not watching:
+                        raise
+                    print(f"  cannot get home ({error}), looking again", flush=True)
+                _append(log, entry | {"outcome": f"fork fallback: {outcome}"})
+                if outcome == "ok":
+                    continue
             if move is None:
                 entry |= {
                     "outcome": "wait" if watching else "stop",
@@ -220,6 +236,19 @@ class RackDucanh(Teach):
             return "still holding after the place"
         await Teach.solve(self, "/drop" if known_put else f"/keep {put}")
         return "ok"
+
+    async def _fork_to_cup(self) -> str:
+        """Without a rack move, pick the fork and put it in the purple-rimmed cup through teach."""
+        await self._fresh_turn("No rack move. Pick the fork and put it in the purple-rimmed cup.")
+        await Teach.solve(self, "pick up the fork")
+        if not await self._holding():
+            await Teach.solve(self, "/drop")
+            return "nothing held after the pick"
+        await Teach.solve(self, "/drop")
+        await Teach.solve(self, "put the fork in the purple-rimmed cup")
+        held = await self._holding()
+        await Teach.solve(self, "/drop")
+        return "still holding after the place" if held else "ok"
 
     async def _fresh_turn(self, context: str) -> None:
         """Forget teach's steps and Gemini's chat so far, then give Gemini what the
