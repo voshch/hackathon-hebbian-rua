@@ -145,7 +145,7 @@ compose() {
 }
 
 has_devices() {
-  "$ENGINE" inspect -f '{{range .Mounts}}{{if eq .Destination "/dev"}}yes{{end}}{{end}}' "$NAME" 2>/dev/null | grep -q yes
+  [ "$("$ENGINE" inspect -f '{{.HostConfig.Privileged}}' "$NAME" 2>/dev/null || true)" = "true" ]
 }
 
 is_running() {

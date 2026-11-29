@@ -243,7 +243,7 @@ and start it like the simulator:
 ./hk up --real --web
 ```
 
-On the host, `--real` recreates the container with `/dev` (serial and video
+On the host, `--real` recreates the container privileged, with `/dev` (serial and video
 devices), `~/.config/rua` and the arm registry passed in (run
 `rua so101-discover` inside it to check the arm is seen), and the
 container keeps them until `./hk compose down`. Rerun mirrors the arm from the

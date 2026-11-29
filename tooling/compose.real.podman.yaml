@@ -1,5 +1,6 @@
 services:
   dev:
+    privileged: true
     volumes:
       - /dev:/dev
       - ${HACKATHON_RUA_CONFIG}:/home/dev/.config/rua:ro,z
